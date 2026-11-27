@@ -2,13 +2,19 @@ package com.kazforge.jsonapi.bootconsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.kazforge.jsonapi.core.model.JsonApiObject;
+import com.kazforge.jsonapi.core.model.Link;
+import com.kazforge.jsonapi.core.model.Links;
+import com.kazforge.jsonapi.core.model.Meta;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.example.boot.ArticleApplication;
 import com.kazforge.jsonapi.example.boot.Articles.Article;
+import com.kazforge.jsonapi.example.boot.Articles.Person;
 import com.kazforge.jsonapi.patch.PatchCommand;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiToOneRelationship;
 import jakarta.validation.Valid;
 import java.net.URI;
@@ -16,6 +22,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -28,6 +35,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -35,7 +43,13 @@ import tools.jackson.databind.json.JsonMapper;
     classes = ArticleApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     useMainMethod = SpringBootTest.UseMainMethod.ALWAYS)
-@Import({BootHttpTest.Linkage.class, BootHttpTest.Commands.class, BootHttpTest.Ordinary.class})
+@Import({
+  BootHttpTest.Linkage.class,
+  BootHttpTest.Commands.class,
+  BootHttpTest.Ordinary.class,
+  BootHttpTest.NullableResources.class,
+  BootHttpTest.ConcreteNullableGeneric.class
+})
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BootHttpTest {
   private static final String API = "application/vnd.api+json";
@@ -69,6 +83,78 @@ class BootHttpTest {
     assertTrue(get.headers().allValues("Vary").contains("Accept"));
     var empty = exchange("GET", "/articles?page%5Bsize%5D=0", "", API, API);
     assertEquals(mapper.readTree("[]"), body(empty).path("data"));
+  }
+
+  @Test
+  void writesPresentAndAbsentNullableResourceResponses() throws Exception {
+    var present = exchange("GET", "/articles/42/author", "", API, API);
+    assertEquals(200, present.statusCode(), present::body);
+    assertEquals(API, present.headers().firstValue("Content-Type").orElseThrow());
+    assertTrue(present.headers().allValues("Vary").contains("Accept"));
+    assertEquals("people", body(present).at("/data/type").asString());
+    assertEquals("7", body(present).at("/data/id").asString());
+    assertEquals("Ada", body(present).at("/data/attributes/name").asString());
+
+    var absent = exchange("GET", "/articles/missing/author", "", API, API);
+    assertEquals(200, absent.statusCode(), absent::body);
+    assertEquals(API, absent.headers().firstValue("Content-Type").orElseThrow());
+    assertTrue(absent.headers().allValues("Vary").contains("Accept"));
+    assertTrue(body(absent).has("data"));
+    assertTrue(body(absent).path("data").isNull());
+    assertFalse(body(absent).has("included"));
+    assertFalse(body(absent).has("meta"));
+    assertFalse(body(absent).has("links"));
+    assertFalse(body(absent).has("jsonapi"));
+
+    var optional = exchange("GET", "/nullable/articles/missing", "", API, API);
+    assertTrue(body(optional).path("data").isNull());
+    var entity = exchange("GET", "/nullable/articles/missing/entity", "", API, API);
+    assertEquals(202, entity.statusCode(), entity::body);
+    assertEquals("kept", entity.headers().firstValue("X-Nullable").orElseThrow());
+    assertTrue(body(entity).path("data").isNull());
+    var presentEntity = exchange("GET", "/nullable/articles/42/entity", "", API, API);
+    assertEquals(202, presentEntity.statusCode(), presentEntity::body);
+    assertEquals("42", body(presentEntity).at("/data/id").asString());
+  }
+
+  @Test
+  void appliesIncludeAndFieldsetPolicyToNullableResources() throws Exception {
+    var denied = exchange("GET", "/nullable/articles/missing?include=author", "", API, API);
+    assertEquals(400, denied.statusCode(), denied::body);
+    assertEquals("include", body(denied).at("/errors/0/source/parameter").asString());
+    var absentField =
+        exchange("GET", "/nullable/articles/missing?fields%5Barticles%5D=title", "", API, API);
+    assertTrue(body(absentField).path("data").isNull());
+    var presentField =
+        exchange("GET", "/nullable/articles/42?fields%5Barticles%5D=title", "", API, API);
+    assertEquals("News", body(presentField).at("/data/attributes/title").asString());
+  }
+
+  @Test
+  void writesNullableResourceEnvelopes() throws Exception {
+    var envelope = exchange("GET", "/nullable/articles/missing/envelope", "", API, API);
+    assertTrue(body(envelope).path("data").isNull());
+    assertEquals("optional", body(envelope).at("/meta/source").asString());
+    assertEquals(
+        "/nullable/articles/missing/envelope", body(envelope).at("/links/self").asString());
+    assertEquals("1.1", body(envelope).at("/jsonapi/version").asString());
+    var presentEnvelope = exchange("GET", "/nullable/articles/42/envelope", "", API, API);
+    assertEquals("42", body(presentEnvelope).at("/data/id").asString());
+    assertEquals("optional", body(presentEnvelope).at("/meta/source").asString());
+    var encodedEnvelope = exchange("GET", "/nullable/articles/draft%231/envelope", "", API, API);
+    assertEquals(
+        "/nullable/articles/draft%231/envelope",
+        body(encodedEnvelope).at("/links/self").asString());
+  }
+
+  @Test
+  void writesGenericNullableResourcesWithResolvedTypes() throws Exception {
+    var generic = exchange("GET", "/nullable-generic", "", API, API);
+    assertEquals(200, generic.statusCode(), generic::body);
+    assertEquals("boxes", body(generic).at("/data/type").asString());
+    assertEquals("resolved", body(generic).at("/data/attributes/value").asString());
+    var genericAbsent = exchange("GET", "/nullable-generic-absent", "", API, API);
+    assertTrue(body(genericAbsent).path("data").isNull());
   }
 
   @Test
@@ -196,6 +282,64 @@ class BootHttpTest {
     ResponseEntity<Void> command(@RequestBody PatchCommand<Article> command) {
       assertEquals("42", command.identity());
       return ResponseEntity.noContent().build();
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  @RequestMapping("/nullable/articles")
+  static class NullableResources {
+    @GetMapping("/{id}")
+    JsonApiNullableResponse<Article> optional(@PathVariable("id") String id) {
+      return JsonApiNullableResponse.of("42".equals(id) ? article(id) : null);
+    }
+
+    @GetMapping("/{id}/entity")
+    ResponseEntity<JsonApiNullableResponse<Article>> entity(@PathVariable("id") String id) {
+      return ResponseEntity.accepted()
+          .header("X-Nullable", "kept")
+          .body(JsonApiNullableResponse.of("42".equals(id) ? article(id) : null));
+    }
+
+    @GetMapping("/{id}/envelope")
+    JsonApiNullableResponse<Article> envelope(@PathVariable("id") String id) {
+      String self =
+          UriComponentsBuilder.fromPath("/nullable/articles")
+              .pathSegment(id, "envelope")
+              .build()
+              .encode()
+              .toUriString();
+      return JsonApiNullableResponse.of("42".equals(id) ? article(id) : null)
+          .withMeta(Meta.of(Map.of("source", "optional")))
+          .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink(self))))
+          .withJsonApi(JsonApiObject.ofVersion("1.1"));
+    }
+
+    private static Article article(String id) {
+      return new Article(id, "News", new Person("7", "Ada"));
+    }
+  }
+
+  abstract static class NullableGeneric<T> {
+    abstract T nullableValue();
+
+    @GetMapping("/nullable-generic")
+    JsonApiNullableResponse<NullableBox<T>> present() {
+      return JsonApiNullableResponse.of(new NullableBox<>("1", nullableValue()));
+    }
+
+    @GetMapping("/nullable-generic-absent")
+    JsonApiNullableResponse<NullableBox<T>> absent() {
+      return JsonApiNullableResponse.of(null);
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class ConcreteNullableGeneric extends NullableGeneric<String> {
+    @Override
+    String nullableValue() {
+      return "resolved";
     }
   }
 
