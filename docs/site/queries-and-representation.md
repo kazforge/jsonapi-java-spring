@@ -56,8 +56,8 @@ Accept: application/vnd.api+json
   - `query.requested().selection()` exposes the requested `RepresentationSelection`
     (`includePaths()` and `fieldsets()`).
 - Your application service executes the query and may return `JsonApiResponse<List<Article>>` to
-  attach pagination `links` and `meta` (see
-  [Resources and PATCH](resources-and-patch.md#top-level-metadata-and-links)).
+  attach pagination `links` and `meta`, or `JsonApiNullableResponse<T>` for one optional resource
+  (see [Resources and PATCH](resources-and-patch.md#top-level-metadata-and-links)).
 
 ### Cursor pagination and repeated parameters {#cursor-pagination-and-repeated-parameters}
 
@@ -202,9 +202,11 @@ When `articleService.search(query)` loads the authorized `Person("7", "Ada")` on
 }
 ```
 
-There is no manual serialization step in the controller. See Core's
-[Query and representation guide](https://jsonapi.kazforge.com/core/0.5.1/query-and-representation/)
-and [Representation policy configuration](https://jsonapi.kazforge.com/core/0.5.1/configuration/#representation-policy)
+There is no manual serialization step in the controller. The same selection rules apply to
+`JsonApiNullableResponse<T>`: for an absent single resource, an explicit permitted include still
+produces `"included":[]`, while unknown or denied paths keep the same diagnostics. See Core's
+[Query and representation guide](https://jsonapi.kazforge.com/core/0.6.0/query-and-representation/)
+and [Representation policy configuration](https://jsonapi.kazforge.com/core/0.6.0/configuration/#representation-policy)
 for multi-hop includes, `FieldPolicy`, and traversal depth and count limits.
 
 ## Read-time vs. write-time `include` errors {#read-time-vs-write-time-include-errors}

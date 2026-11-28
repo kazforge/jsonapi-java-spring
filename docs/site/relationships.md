@@ -1,6 +1,6 @@
 ---
 title: "Relationship linkage"
-description: "Implement JSON:API to-one and to-many relationship-linkage endpoints with PrimaryDataContext.RELATIONSHIP."
+description: "Distinguish nullable related-resource responses from JSON:API to-one and to-many relationship-linkage endpoints with PrimaryDataContext.RELATIONSHIP."
 ---
 
 # Implement to-one and to-many relationship-linkage endpoints {#relationship-linkage}
@@ -13,13 +13,37 @@ related-resource endpoint, `data` contains the resources themselves.
 | URL pattern | `@JsonApiEndpoint` role | Primary `data` | Handled by |
 | --- | --- | --- | --- |
 | `/articles/{id}` | `PrimaryDataContext.RESOURCE` (default) | `Article` resource object | `JsonApiResourceHttpMessageConverter` |
-| `/articles/{id}/author` | `PrimaryDataContext.RESOURCE` (default) | Related `Person` resource object | `JsonApiResourceHttpMessageConverter` |
+| `/articles/{id}/author` | `PrimaryDataContext.RESOURCE` (default) | Related `Person` resource object, or explicit `null` via `JsonApiNullableResponse<Person>` | `JsonApiResourceHttpMessageConverter` |
 | `/articles/{id}/relationships/author` | `PrimaryDataContext.RELATIONSHIP` | `ResourceIdentifier` linkage (`people` / `7`) or `null` | `JsonApiRelationshipHttpMessageConverter` |
 
 Annotate relationship-linkage controllers or handler methods with
 `@JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)`. A method-level
 `@JsonApiEndpoint` replaces any class-level `@JsonApiEndpoint` metadata, including its
 `primaryDataContext` default.
+
+## Related resources with an absent value {#nullable-related-resources}
+
+`/articles/{id}/author` is a **resource** endpoint: primary `data` contains the `Person` resource
+itself. Return `JsonApiNullableResponse<Person>` when an existing article may have no author:
+
+```java
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
+
+@GetMapping("/{id}/author")
+public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of(articleService.author(id));
+}
+```
+
+For an existing article without an author, this returns `200 OK` with `{"data":null}`. A missing
+article remains an application-owned `404 Not Found`, not absent primary data. Plain Java `null`
+and `204 No Content` remain bodyless responses.
+
+The declared `Person` type still controls mapping, sparse fieldsets, and `include` validation when
+the value is absent; an explicit permitted include produces `"included":[]`. Attach top-level
+`meta`, `links`, or `jsonapi` with the wrapper's `withMeta`, `withLinks`, and `withJsonApi` methods.
+See [Resources and PATCH](resources-and-patch.md#nullable-single-resources) for the response-shape
+comparison.
 
 ## To-one relationship linkage (`/articles/{id}/relationships/author`) {#to-one-relationship-linkage}
 

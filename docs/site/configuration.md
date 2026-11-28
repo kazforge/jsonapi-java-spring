@@ -1,6 +1,6 @@
 ---
 title: "Configuration"
-description: "Customize Spring Boot auto-configuration, override runtimes and converters, inspect JsonApiRequestContext, and write raw JsonApiDocument responses."
+description: "Customize Spring Boot auto-configuration, override runtimes and converters, inspect JsonApiRequestContext, and choose typed nullable resources or advanced raw JsonApiDocument responses."
 ---
 
 # Customize runtimes, policies, converters, and MVC wiring {#configuration}
@@ -33,7 +33,7 @@ custom serializers/deserializers, and modules configured on Boot's
 Declare an explicit `@Bean JsonApi` when you need Core runtime settings beyond
 `RepresentationPolicy`—such as a custom `IdentifierConverter`, `RelationshipLinkageMapper`,
 `ResourceDecoratorRegistry`, or a default `jsonApiVersion("1.1")` on resource writes (see Core's
-[Configuration guide](https://jsonapi.kazforge.com/core/0.5.1/configuration/)):
+[Configuration guide](https://jsonapi.kazforge.com/core/0.6.0/configuration/)):
 
 ```java
 import com.kazforge.jsonapi.api.JsonApi;
@@ -166,79 +166,36 @@ public List<Article> list(JsonApiRequestContext context) {
 - `context.query()` returns the immutable `JsonApiQuery` (`selection()`, `sort()`, `filter()`,
   `page()`, `unprocessed()`).
 
-## Advanced document responses (`JsonApiDocumentResponseWriter`) {#advanced-document-responses}
+## Nullable related resources (`JsonApiNullableResponse`) {#nullable-related-resources}
 
-To distinguish an absent author from an empty HTTP body, write the document explicitly. The
-writer serializes the document you give it. Your handler decides which query features it
-supports and applies the requested fields when building the resource.
-
-This endpoint returns `{"data":null}` for an article with no author. Otherwise, it returns a
-`people` resource with `name` by default. `?fields[people]=` selects only `type` and `id`.
-No include paths are supported: `?include=unknown` returns `400` with `source.parameter: "include"`.
+For an ordinary endpoint that returns one resource or explicit `"data":null`, return
+`JsonApiNullableResponse<T>` instead of building a document. The adapter writes the resource or the
+explicit null primary data, applying the declared resource type, sparse fieldsets, `include`
+policy, and configured envelope:
 
 ```java
-import com.kazforge.jsonapi.core.model.Attributes;
-import com.kazforge.jsonapi.core.model.DocumentData;
-import com.kazforge.jsonapi.core.model.JsonApiDocument;
-import com.kazforge.jsonapi.core.model.ResourceObject;
-import com.kazforge.jsonapi.query.JsonApiQueryException;
-import com.kazforge.jsonapi.query.QueryDiagnostic;
-import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiDocumentResponseWriter;
-import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
-import jakarta.servlet.http.HttpServletResponse;
-import java.io.IOException;
-import java.util.List;
-import java.util.Map;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RestController;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
 
-@RestController
-@JsonApiEndpoint
-public class ArticleAuthorController {
-    private final ArticleService articleService;
-    private final JsonApiDocumentResponseWriter documentWriter;
-
-    public ArticleAuthorController(
-            ArticleService articleService,
-            JsonApiDocumentResponseWriter documentWriter) {
-        this.articleService = articleService;
-        this.documentWriter = documentWriter;
-    }
-
-    @GetMapping("/articles/{id}/author")
-    public void getAuthor(
-            @PathVariable("id") String id,
-            JsonApiRequestContext context,
-            HttpServletResponse response) throws IOException {
-        var selection = context.representationSelection();
-        if (!selection.includePaths().isEmpty()) {
-            throw new JsonApiQueryException(
-                QueryDiagnostic.DISALLOWED_INCLUDE_PATH, "include", "Author has no includable relationships");
-        }
-
-        Person author = articleService.findById(id).author();
-        DocumentData data = DocumentData.NullData.INSTANCE;
-        if (author != null) {
-            var person = ResourceObject.of("people", author.id());
-            var fields = selection.fieldsets().get("people");
-            if (fields == null || fields.contains("name")) {
-                person = person.withAttributes(Attributes.ofAttributes(Map.of("name", author.name())));
-            }
-            data = new DocumentData.SingleResource(person);
-        }
-
-        // An explicit ?include= requests an empty included array.
-        List<ResourceObject> included = selection.includeRequested() ? List.of() : null;
-        var document = new JsonApiDocument(data, null, null, null, null, included, Map.of());
-        documentWriter.write(document, HttpServletResponse.SC_OK, response);
-    }
+@GetMapping("/{id}/author")
+public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of(articleService.author(id));
 }
 ```
+
+An existing article without an author returns `200 OK` with `{"data":null}`; a missing article is an
+application-owned `404 Not Found`. Plain Java `null` and `204 No Content` remain bodyless. See
+[Resources and PATCH](resources-and-patch.md#nullable-single-resources) and
+[Relationship linkage](relationships.md#nullable-related-resources).
+
+## Advanced document responses (`JsonApiDocumentResponseWriter`) {#advanced-document-responses}
+
+`JsonApiDocumentResponseWriter` remains available for genuinely advanced document shapes that the
+typed resource responses do not cover, such as links-only or meta-only relationship documents,
+custom top-level members beyond `DocumentEnvelope`, or explicitly composed primary and included
+resources. It is not needed for ordinary nullable resource responses.
 
 Boot supplies the writer bean. In standalone WebMVC, expose `new JsonApiDocumentResponseWriter(runtime)`
 as a bean. The writer sets `Content-Type: application/vnd.api+json` and `Vary: Accept` and returns
 a safe `500` if serialization fails. See Core's
-[Relationships and documents guide](https://jsonapi.kazforge.com/core/0.5.1/relationships-and-documents/#preserve-document-state)
-for other document shapes.
+[Relationships and documents guide](https://jsonapi.kazforge.com/core/0.6.0/relationships-and-documents/#preserve-document-state)
+for document shapes and low-level authoring.

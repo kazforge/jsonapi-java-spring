@@ -36,7 +36,7 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    The starter includes WebMVC, validation, and the Core **0.5.1** Jackson 3 runtime. It builds
+    The starter includes WebMVC, validation, and the Core **0.6.0** Jackson 3 runtime. It builds
     `JsonApi` from Boot's `JsonMapper` and installs the endpoint and PATCH validation support.
     Its default converters go on the server builder only; `RestClient` and `RestTemplate` are
     unaffected. No `WebMvcConfigurer` is needed. See [Configuration](configuration.md#spring-boot-auto-configuration)
@@ -68,8 +68,8 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    Also add `com.kazforge:jsonapi-java-jackson3:0.5.1` for the
-    [Core runtime](https://jsonapi.kazforge.com/core/0.5.1/getting-started/) used below, and
+    Also add `com.kazforge:jsonapi-java-jackson3:0.6.0` for the
+    [Core runtime](https://jsonapi.kazforge.com/core/0.6.0/getting-started/) used below, and
     a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
     default message interpolator needs a Jakarta EL implementation. If your servlet container does
     not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
@@ -182,7 +182,7 @@ public record Article(
 
 `Article.id` is nullable so clients can omit it when creating an article. The server assigns
 the ID before returning the resource. See the
-[Core resources guide](https://jsonapi.kazforge.com/core/0.5.1/resources/) for mapping details.
+[Core resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/) for mapping details.
 
 ## 3. Implement a first JSON:API controller {#implement-a-first-controller}
 
@@ -269,6 +269,29 @@ responds with `201 Created`, `Location: /articles/42`, `Content-Type: applicatio
 
 Fetching `GET /articles/42` with `Accept: application/vnd.api+json` returns `200 OK` with the same
 JSON:API resource document.
+
+## 4. Serve an optional related resource {#serve-an-optional-related-resource}
+
+Use `JsonApiNullableResponse<T>` when an existing article may have no author. The declared `T`
+remains the resource type even when the value is `null`:
+
+```java
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
+
+@GetMapping("/{id}/author")
+public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of(articleService.author(id));
+}
+```
+
+For an article that exists but has no author, the endpoint returns `200 OK` with
+`{"data":null}`. A nonexistent article is an application-owned `404 Not Found`, not an absent
+author. Plain Java `null` or `ResponseEntity.noContent().build()` remains bodyless. Sparse
+fieldsets and `include` are validated against `Person` even when the value is `null`; an explicit
+permitted include produces `"included":[]`.
+
+For envelope members, chain `withMeta`, `withLinks`, or `withJsonApi`. `JsonApiResponse<T>` remains
+for non-null resources and collections.
 
 ## Complete runnable examples {#complete-runnable-examples}
 

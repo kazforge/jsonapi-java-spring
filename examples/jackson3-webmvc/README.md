@@ -1,7 +1,7 @@
 # Jackson 3 WebMVC consumer
 
 A non-published, stateless Spring Framework application configuration using the local
-WebMVC adapter and Maven Central's `com.kazforge:jsonapi-java-jackson3:0.5.1`.
+WebMVC adapter and Maven Central's `com.kazforge:jsonapi-java-jackson3:0.6.0`.
 It uses Java 21, the catalog's current Spring 7.0 patch, and the runtime's published
 Jackson 3.1.7 dependency baseline. No Boot or servlet container is required to run the tests.
 
@@ -33,8 +33,10 @@ The response is `201 Created`, with `Location: /articles/42`, `Vary: Accept`, an
 The fixed server ID is illustrative only; applications own allocation and persistence.
 An explicitly supplied ID is preserved. GET `/articles/{id}`, `/articles`, and
 `/articles/empty` demonstrate singleton, list, and empty-list responses.
-The unmarked `/ordinary` endpoint retains Spring's ordinary JSON handling for GET and
-echoes plain `Article` JSON on PATCH.
+`GET /articles/{id}/author` uses `JsonApiNullableResponse<Person>`: an existing article
+without an author returns `200 OK` with `{"data":null}`, while a real application returns its own
+`404 Not Found` for a missing article. The unmarked `/ordinary` endpoint retains Spring's ordinary
+JSON handling for GET and echoes plain `Article` JSON on PATCH.
 
 ## Updating an article
 
