@@ -1,8 +1,12 @@
 package com.kazforge.jsonapi.example;
 
+import com.kazforge.jsonapi.annotation.JsonApiAttribute;
+import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
 import jakarta.validation.Valid;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
@@ -18,6 +22,9 @@ import org.springframework.web.util.UriComponentsBuilder;
 @RestController
 @JsonApiEndpoint
 public final class ArticleController {
+  @JsonApiResource(type = "people")
+  public record Person(@JsonApiId String id, @JsonApiAttribute String name) {}
+
   @PostMapping("/articles")
   public ResponseEntity<Article> create(@Valid @RequestBody Article input) {
     String id = input.id() == null ? "42" : input.id();
@@ -51,5 +58,10 @@ public final class ArticleController {
   @GetMapping("/articles/empty")
   public List<Article> empty() {
     return List.of();
+  }
+
+  @GetMapping("/articles/{id}/author")
+  public JsonApiNullableResponse<Person> author(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of("42".equals(id) ? new Person("7", "Ada") : null);
   }
 }

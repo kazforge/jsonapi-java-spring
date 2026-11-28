@@ -7,6 +7,7 @@ import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiQueryParams;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
@@ -52,6 +53,11 @@ public class Articles {
   @GetMapping
   public List<Article> list(@Valid @JsonApiQueryParams Page page) {
     return Integer.valueOf(0).equals(page.size()) ? List.of() : List.of(one("42"));
+  }
+
+  @GetMapping("/{id}/author")
+  public JsonApiNullableResponse<Person> author(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of("42".equals(id) ? new Person("7", "Ada") : null);
   }
 
   @PostMapping

@@ -26,10 +26,12 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.lang.reflect.TypeVariable;
 import java.lang.reflect.WildcardType;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -63,6 +65,12 @@ import org.springframework.web.servlet.HandlerMapping;
  * <p>Create and typed PATCH require a runtime supporting Core's source-aware operations. The bound
  * DTO is returned directly to Spring; only the current dispatch retains its attribution for
  * request-body validation errors. A failed binding is not retried.
+ *
+ * <p>Responses write ordinary resources and typed collections through Core's strict single and
+ * collection operations. {@link JsonApiNullableResponse} selects Core's typed nullable
+ * single-resource operation for both present and absent values, using the complete declared
+ * resource type. A plain Java null or bodyless response remains Spring-owned and never selects the
+ * nullable operation.
  */
 public final class JsonApiResourceHttpMessageConverter
     implements GenericHttpMessageConverter<Object> {
@@ -246,6 +254,17 @@ public final class JsonApiResourceHttpMessageConverter
     return false;
   }
 
+  private static boolean hasWildcardDeep(Type type) {
+    return switch (type) {
+      case WildcardType ignored -> true;
+      case GenericArrayType array -> hasWildcardDeep(array.getGenericComponentType());
+      case ParameterizedType parameterized ->
+          Arrays.stream(parameterized.getActualTypeArguments())
+              .anyMatch(JsonApiResourceHttpMessageConverter::hasWildcardDeep);
+      default -> false;
+    };
+  }
+
   @Override
   public boolean canWrite(Class<?> clazz, @Nullable MediaType mediaType) {
     return canWrite(clazz, clazz, mediaType);
@@ -293,12 +312,18 @@ public final class JsonApiResourceHttpMessageConverter
     if (body instanceof JsonApiResponse<?>(var responseValue, var responseEnvelope)) {
       value = responseValue;
       envelope = responseEnvelope;
+    } else if (body instanceof JsonApiNullableResponse<?>(var ignored, var responseEnvelope)) {
+      envelope = responseEnvelope;
     }
     ResourceWriteOptions options =
         new ResourceWriteOptions(envelope, context.representationSelection());
     ByteArrayOutputStream serialized = new ByteArrayOutputStream();
     try {
-      if (value instanceof Iterable<?> values) {
+      if (body instanceof JsonApiNullableResponse<?>(var nullableValue, var ignored)) {
+        runtime
+            .resources()
+            .writeNullableOne(nullableValue, nullableResourceType(type), options, serialized);
+      } else if (value instanceof Iterable<?> values) {
         runtime.resources().writeMany(values, options, serialized);
       } else {
         runtime.resources().writeOne(value, options, serialized);
@@ -323,6 +348,37 @@ public final class JsonApiResourceHttpMessageConverter
         && failure instanceof JsonApiMappingException mapping
         && (mapping.diagnostic() == MappingDiagnostic.DENIED_RELATIONSHIP_INCLUDE
             || mapping.diagnostic() == MappingDiagnostic.INVALID_INCLUDE_PATH);
+  }
+
+  private static Type nullableResourceType(@Nullable Type type) {
+    if (type == null || type instanceof TypeVariable<?> || hasWildcardDeep(type)) {
+      throw unsupportedNullableType();
+    }
+    ResolvableType response = ResolvableType.forType(type);
+    if (response.resolve() != JsonApiNullableResponse.class) {
+      throw unsupportedNullableType();
+    }
+    ResolvableType generic = response.getGeneric(0);
+    if (generic == ResolvableType.NONE) {
+      throw unsupportedNullableType();
+    }
+    Type declared = Objects.requireNonNull(generic.getType(), "declared resource type");
+    Class<?> raw = ResolvableType.forType(declared).resolve();
+    if (raw == null
+        || raw == Object.class
+        || hasUnresolvedType(declared)
+        || Iterable.class.isAssignableFrom(raw)
+        || raw.isArray()
+        || raw == JsonApiResponse.class
+        || raw == JsonApiNullableResponse.class) {
+      throw unsupportedNullableType();
+    }
+    return declared;
+  }
+
+  private static HttpMessageNotWritableException unsupportedNullableType() {
+    return new HttpMessageNotWritableException(
+        "Unresolved or unsupported JSON:API nullable resource type");
   }
 
   private static boolean supportsBodyType(@Nullable Type type, @Nullable Class<?> valueClass) {
