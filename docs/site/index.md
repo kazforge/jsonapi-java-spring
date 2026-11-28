@@ -7,16 +7,16 @@ description: "Choose the Spring Boot starter or standalone WebMVC adapter for JS
 
 Use `@JsonApiEndpoint` to serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from selected
 Spring MVC controllers or methods. The adapter handles media negotiation, request binding and
-response documents through [jsonapi-java Core](https://jsonapi.kazforge.com/core/0.5.1/).
+response documents through [jsonapi-java Core](https://jsonapi.kazforge.com/core/0.6.0/).
 Other endpoints keep their usual Spring MVC behavior.
 
 ## Release status {#release-status}
 
 <!-- x-release-please-start-version -->
 
-Current release: **[0.7.0][current-release]**.
+Current release: **[0.8.0][current-release]**.
 
-[current-release]: https://github.com/kazforge/jsonapi-java-spring/releases/tag/v0.7.0
+[current-release]: https://github.com/kazforge/jsonapi-java-spring/releases/tag/v0.8.0
 
 <!-- x-release-please-end -->
 
@@ -40,7 +40,7 @@ patch releases do not.
 | Validation API | Jakarta Validation 3.1 |
 | Spring Boot (starter) | **4.1.x** (minimum **4.1.2**) |
 | Spring Framework (standalone WebMVC) | **7.0.x** (minimum **7.0.9**) |
-| Verified Core baseline (`jsonapi-java-*`) | **0.5.1** (included transitively) |
+| Verified Core baseline (`jsonapi-java-*`) | **0.6.0** (included transitively) |
 | Jackson 3 runtime (`jsonapi-java-jackson3`) | `jackson-databind` **3.1.7+** |
 
 ## Application boundaries {#application-boundaries}

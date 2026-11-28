@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.7.0...v0.8.0) (2026-11-28)
+
+
+### Features
+
+* **webmvc:** support typed nullable resource responses ([a7d20ae](https://github.com/kazforge/jsonapi-java-spring/commit/a7d20aeb93148163312344711d12faba90581531))
+
 ## [0.7.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.6.0...v0.7.0) (2026-11-27)
 
 

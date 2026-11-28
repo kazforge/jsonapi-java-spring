@@ -1,9 +1,9 @@
 ---
 title: "Resources and PATCH"
-description: "Return resource collections, add top-level metadata and links with JsonApiResponse, and handle partial updates with PatchPresence and @JsonApiPatchTarget."
+description: "Return resource collections and nullable single resources, add top-level metadata and links, and handle partial updates with PatchPresence and @JsonApiPatchTarget."
 ---
 
-# Read collections, add top-level metadata, and handle partial updates {#resources-and-patch}
+# Read collections, return nullable resources, add top-level metadata, and handle partial updates {#resources-and-patch}
 
 ## Resource collections and bodyless responses {#collections-and-bodyless-responses}
 
@@ -19,7 +19,54 @@ public List<Article> list() {
 ```
 
 Returning `ResponseEntity.noContent().build()` (`204 No Content`) or a plain Java `null` produces a
-bodyless HTTP response.
+bodyless HTTP response. This is different from an absent single resource, which keeps an explicit
+`"data": null` primary member (see below).
+
+## Nullable single resources (`JsonApiNullableResponse<T>`) {#nullable-single-resources}
+
+Use `JsonApiNullableResponse<T>` when one resource may be absent. It keeps primary `data` present
+with an explicit JSON `null`; it is not a bodyless response. A typical related-resource endpoint is:
+
+```java
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
+
+@GetMapping("/{id}/author")
+public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
+    return JsonApiNullableResponse.of(articleService.author(id));
+}
+```
+
+For an existing article with no author, the response is `200 OK` with:
+
+```json
+{"data":null}
+```
+
+An article that does not exist is a different application outcome: return `404 Not Found` through
+your normal Spring exception handling or a `ResponseEntity`. Do not use `data:null` to mean the
+article itself is missing.
+
+The declared `T` is the complete resource type used for mapping and representation policy, even
+when the value is `null`. Sparse fieldsets and `include` are validated against that type; an
+explicit permitted include produces `"included":[]` when the resource is absent. Do not wrap a
+collection: use an ordinary `List<T>` for resource arrays. `JsonApiNullableResponse` exposes the
+same optional envelope conveniences as `JsonApiResponse`:
+
+```java
+return JsonApiNullableResponse.of(articleService.author(id))
+    .withMeta(Meta.of(Map.of("request", "req-7")));
+```
+
+| Handler result | Response |
+| --- | --- |
+| `JsonApiNullableResponse.of(null)` | `200 OK`, `{"data":null}` |
+| plain Java `null` | bodyless `200 OK` |
+| `ResponseEntity.noContent().build()` | bodyless `204 No Content` |
+| `List.of()` | `200 OK`, `{"data":[]}` |
+| `new JsonApiToOneRelationship(null)` on a linkage endpoint | `200 OK`, `{"data":null}` |
+
+`JsonApiResponse<T>` remains for non-null resource or collection values. Relationship linkage keeps
+its dedicated response contracts; see [Relationship linkage](relationships.md).
 
 !!! note "Reading relationship linkage on `POST` create requests"
     In [Getting started](getting-started.md#define-the-resource-dtos), `Article` declared
@@ -28,13 +75,15 @@ bodyless HTTP response.
     linkage under `data.relationships.author.data`, use a create DTO whose relationship field is
     `ResourceIdentifier` (`@JsonApiRelationship @Nullable ResourceIdentifier author`). Built-in
     request binding reads relationship linkage as identifiers rather than hydrating related DTOs;
-    see the [Core Resources guide](https://jsonapi.kazforge.com/core/0.5.1/resources/#write-relationships-read-linkage).
+    see the [Core Resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/#write-relationships-read-linkage).
 
 ## Top-level metadata and links (`JsonApiResponse<T>`) {#top-level-metadata-and-links}
 
 To add top-level `meta`, `links`, or an explicit `jsonapi` object, wrap the non-null resource or
-collection in `JsonApiResponse<T>`, optionally inside a `ResponseEntity`. Replace the `list()`
-method above with this version for the same `GET /articles` route:
+collection in `JsonApiResponse<T>`, optionally inside a `ResponseEntity`. For an optional single
+resource, `JsonApiNullableResponse<T>` exposes the same `withMeta`, `withLinks`, and `withJsonApi`
+conveniences, including when its value is `null`. Replace the `list()` method above with this
+version for the same `GET /articles` route:
 
 ```java
 import com.kazforge.jsonapi.core.model.Link;
@@ -92,7 +141,7 @@ Each `PatchPresence<T>` component binds to one of three states:
 | Explicit JSON `null` | `PatchPresence.Present` with `value() == null` | Clear the value (or reject if required, such as `@NotBlank` on `title`) |
 | Supplied JSON value | `PatchPresence.Present` with converted `value()` | Replace with the supplied value |
 
-See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.5.1/patches/) for nested structured
+See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.6.0/patches/) for nested structured
 attributes, container replacement rules, and to-many relationship linkage updates.
 
 ## Declare trusted route identity (`@JsonApiPatchTarget`) {#declare-trusted-route-identity}
@@ -206,7 +255,7 @@ public ResponseEntity<Void> updateWithCommand(@RequestBody PatchCommand<Article>
 
 The resource type argument (`Article`) must be a single concrete `@JsonApiResource` class; raw
 `PatchCommand`, wildcards, unresolved type variables, and collection targets fail as configuration
-errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.5.1/patches/#low-level-commands)
+errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.6.0/patches/#low-level-commands)
 for inspecting `PatchChange` entries.
 
 **Next:** [Bind query parameters and include related resources](queries-and-representation.md).
