@@ -236,6 +236,21 @@ owns ID allocation, authorization, and persistence. If your service does not sup
 client-generated IDs, reject a supplied ID with `403 Forbidden` (see
 [Application and domain errors](validation-and-errors.md#application-and-domain-errors)).
 
+If your service uses UUIDs, let Spring convert the route variable:
+
+```java
+@GetMapping("/{id}")
+public Article get(@PathVariable("id") UUID id) {
+    return articleService.findByUuid(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+}
+```
+
+Import `java.util.UUID`, `org.springframework.http.HttpStatus` and
+`org.springframework.web.server.ResponseStatusException`. By default, a malformed UUID returns a
+JSON:API `400 Bad Request` before the controller runs. In this example, an unknown UUID returns
+`404 Not Found`. See [how application advice can override these responses](validation-and-errors.md#standard-mvc-and-status-errors).
+
 !!! warning "Do not set `consumes` or `produces` on `@JsonApiEndpoint` mappings"
     Spring evaluates `@RequestMapping(consumes = ..., produces = ...)` conditions during handler
     matching—before `JsonApiMediaNegotiationInterceptor` runs. Leaving `consumes` and `produces`

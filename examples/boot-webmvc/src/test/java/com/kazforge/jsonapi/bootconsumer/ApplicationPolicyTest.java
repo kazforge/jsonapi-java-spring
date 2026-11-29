@@ -26,6 +26,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -135,6 +136,7 @@ class ApplicationPolicyTest {
   }
 
   @RestControllerAdvice(assignableTypes = Articles.class)
+  @Order(-1)
   static class ValidationAdvice {
     @ExceptionHandler(MethodArgumentNotValidException.class)
     @SuppressWarnings("unused") // Invoked by MVC's exception-handler resolver.

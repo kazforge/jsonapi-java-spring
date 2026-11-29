@@ -145,9 +145,11 @@ without treating exception messages as public contracts.
 ## Protocol errors and document transport
 
 Register `JsonApiProtocolExceptionResolver` with a caller-supplied `JsonApi` runtime before
-Spring's default status handling; application handlers may precede it. It checks the selected
-handler's endpoint marker because request context may not exist when parsing fails. Negotiation
-uses Spring's typed media exceptions, retaining default status handling without this resolver.
+Spring's default status handling and after Spring's `@ExceptionHandler` resolver. This order
+respects application handlers and Boot's ProblemDetails advice when enabled. The resolver checks
+the selected handler's endpoint marker because request context may not exist when parsing fails.
+Negotiation uses Spring's typed media exceptions, retaining default status handling without
+the adapter's resolver.
 
 Query, neutral document-read, known resource-input, and `MethodArgumentNotValidException` failures
 produce 400 responses; endpoint identity conflicts produce 409 and negotiation produces 406/415.
@@ -156,6 +158,15 @@ Errors reuse core `ErrorObject`, `ErrorSource`, and
 `JsonApiDocument` values with fixed titles and diagnostic codes. Exception details and unverified
 document pointers are omitted. Unrelated mapping, configuration, and application exceptions are not
 classified as client errors.
+
+An MVC argument type mismatch generates `400 INVALID_ARGUMENT`; unsupported argument conversion
+generates `500 RESOURCE_BINDING_FAILED`. The fallback for Spring `ErrorResponse` and merged
+`@ResponseStatus` metadata preserves exact 4xx/5xx statuses, including non-enum codes. It uses safe
+status titles without diagnostic codes or inferred sources. Applicable multi-value headers survive
+alongside existing headers and `Vary: Accept`; exception representation and framing headers are
+excluded. Unmatched and unmarked handlers, unrecognized exceptions and non-error statuses stay
+with Spring's existing handling. See
+[ADR 0005](adr/0005-safe-protocol-errors-and-explicit-document-transport.md).
 
 ### Body validation
 

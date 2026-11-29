@@ -2,6 +2,8 @@ package com.kazforge.jsonapi.bootconsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.JsonApiObject;
 import com.kazforge.jsonapi.core.model.Link;
 import com.kazforge.jsonapi.core.model.Links;
@@ -22,7 +24,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -33,14 +38,19 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.util.UriComponentsBuilder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     classes = ArticleApplication.class,
+    properties = "spring.mvc.problemdetails.enabled=false",
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
     useMainMethod = SpringBootTest.UseMainMethod.ALWAYS)
 @Import({
@@ -54,6 +64,7 @@ import tools.jackson.databind.json.JsonMapper;
 class BootHttpTest {
   private static final String API = "application/vnd.api+json";
   private static final String JSON = "application/json";
+  private static final String UUID_ID = "e22b7e03-1865-4a28-b47d-e599846e254c";
   private static final String PATCH =
       """
       {"data":{"type":"articles","id":"42","attributes":{"title":"Updated"}}}
@@ -64,6 +75,7 @@ class BootHttpTest {
   int port;
 
   @Autowired JsonMapper mapper;
+  @Autowired Linkage linkage;
 
   @AfterAll
   void closeClient() {
@@ -196,6 +208,18 @@ class BootHttpTest {
   }
 
   @Test
+  void uuidPatchStillComparesRawRouteAndDocumentIds() throws Exception {
+    var path = "/uuid/articles/" + UUID_ID;
+    var patch = "{\"data\":{\"type\":\"articles\",\"id\":\"%s\"}}";
+    assertEquals(204, exchange("PATCH", path, patch.formatted(UUID_ID), API, API).statusCode());
+
+    var conflict =
+        exchange("PATCH", path, patch.formatted(UUID_ID.toUpperCase(Locale.ROOT)), API, API);
+    assertEquals(409, conflict.statusCode(), conflict::body);
+    assertEquals("ENDPOINT_IDENTITY_MISMATCH", body(conflict).at("/errors/0/code").asString());
+  }
+
+  @Test
   void negotiatesOnlyOnMarkedHandlers() throws Exception {
     assertEquals(406, exchange("GET", "/articles/42", "", API, JSON).statusCode());
     assertEquals(415, exchange("POST", "/articles", PATCH, JSON, API).statusCode());
@@ -215,6 +239,52 @@ class BootHttpTest {
     var clear = exchange("PATCH", "/linkage/one", "{\"data\":null}", API, API);
     assertEquals(200, clear.statusCode());
     assertTrue(body(clear).path("data").isNull());
+  }
+
+  @Test
+  void convertsUuidPathVariablesBeforeInvokingTheLinkageHandler() throws Exception {
+    var valid = exchange("GET", "/linkage/" + UUID_ID, "", API, API);
+    assertEquals(200, valid.statusCode());
+    assertEquals(UUID_ID, body(valid).at("/data/0/id").asString());
+
+    int reads = linkage.reads.get();
+    var invalid = exchange("GET", "/linkage/private-value", "", API, API);
+    assertEquals(400, invalid.statusCode());
+    assertEquals(reads, linkage.reads.get());
+    assertEquals(API, invalid.headers().firstValue("Content-Type").orElseThrow());
+    assertEquals(
+        mapper.readTree(
+            """
+            {"status":"400","code":"INVALID_ARGUMENT","title":"Invalid request argument"}
+            """),
+        body(invalid).at("/errors/0"));
+
+    var missing = exchange("GET", "/linkage/00000000-0000-0000-0000-000000000000", "", API, API);
+    assertEquals(404, missing.statusCode());
+    assertEquals(
+        mapper.readTree("{\"status\":\"404\",\"title\":\"Not Found\"}"),
+        body(missing).at("/errors/0"));
+  }
+
+  @Test
+  void writesDeclaredStatusAndHeadersOnlyForMarkedHandlers() throws Exception {
+    var limited = exchange("GET", "/linkage/limited", "", API, API);
+    assertEquals(429, limited.statusCode());
+    assertEquals(API, limited.headers().firstValue("Content-Type").orElseThrow());
+    assertEquals("30", limited.headers().firstValue("Retry-After").orElseThrow());
+    assertEquals(
+        mapper.readTree("{\"status\":\"429\",\"title\":\"Too Many Requests\"}"),
+        body(limited).at("/errors/0"));
+
+    var nonstandard = exchange("GET", "/linkage/unavailable", "", API, API);
+    assertEquals(499, nonstandard.statusCode());
+    assertEquals(
+        mapper.readTree("{\"status\":\"499\",\"title\":\"Request failed\"}"),
+        body(nonstandard).at("/errors/0"));
+
+    var ordinary = exchange("GET", "/ordinary/unavailable", "", JSON, JSON);
+    assertEquals(404, ordinary.statusCode());
+    assertFalse(body(ordinary).has("errors"));
   }
 
   @ParameterizedTest
@@ -256,9 +326,33 @@ class BootHttpTest {
   @RestController
   @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
   static class Linkage {
+    private final AtomicInteger reads = new AtomicInteger();
+
     @GetMapping("/linkage")
     List<ResourceIdentifier> linkage() {
       return List.of(ResourceIdentifier.of("people", "7"));
+    }
+
+    @GetMapping("/linkage/{id}")
+    List<ResourceIdentifier> byId(@PathVariable("id") UUID id) {
+      reads.incrementAndGet();
+      if (!UUID_ID.equals(id.toString())) {
+        throw new ResponseStatusException(HttpStatus.NOT_FOUND, "private reason");
+      }
+      return List.of(ResourceIdentifier.of("people", id.toString()));
+    }
+
+    @GetMapping("/linkage/limited")
+    void limited() {
+      var failure = new ErrorResponseException(HttpStatus.TOO_MANY_REQUESTS);
+      failure.setDetail("private detail");
+      failure.getHeaders().set(HttpHeaders.RETRY_AFTER, "30");
+      throw failure;
+    }
+
+    @GetMapping("/linkage/unavailable")
+    void unavailable() {
+      throw new ResponseStatusException(499, "private reason", null);
     }
 
     @PatchMapping("/linkage/one")
@@ -283,7 +377,17 @@ class BootHttpTest {
       assertEquals("42", command.identity());
       return ResponseEntity.noContent().build();
     }
+
+    @PatchMapping("/uuid/articles/{id}")
+    @JsonApiPatchTarget("articles")
+    ResponseEntity<Void> uuidPatch(@PathVariable("id") UUID id, @RequestBody UuidPatch changes) {
+      assertEquals(id, changes.id());
+      return ResponseEntity.noContent().build();
+    }
   }
+
+  @JsonApiResource(type = "articles")
+  record UuidPatch(@JsonApiId UUID id) {}
 
   @RestController
   @JsonApiEndpoint
@@ -348,6 +452,11 @@ class BootHttpTest {
     @PostMapping("/ordinary")
     Article ordinary(@Valid @RequestBody Article article) {
       return article;
+    }
+
+    @GetMapping("/ordinary/unavailable")
+    void unavailable() {
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "private reason");
     }
   }
 }

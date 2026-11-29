@@ -19,6 +19,8 @@ import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageCon
 import com.kazforge.jsonapi.spring.webmvc.media.*;
 import com.kazforge.jsonapi.spring.webmvc.request.*;
 import java.io.*;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
 import java.util.*;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.*;
@@ -26,6 +28,11 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.HttpMessageNotWritableException;
@@ -33,10 +40,16 @@ import org.springframework.mock.http.MockHttpInputMessage;
 import org.springframework.mock.web.*;
 import org.springframework.test.web.servlet.*;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpMediaTypeNotAcceptableException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
+import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.method.annotation.MethodArgumentConversionNotSupportedException;
+import org.springframework.web.server.ResponseStatusException;
 
 class JsonApiProtocolTest {
   private final RecordingRuntime runtime = new RecordingRuntime();
@@ -98,6 +111,31 @@ class JsonApiProtocolTest {
   }
 
   @Test
+  void springMediaFailuresKeepTheirDiagnosticsAndSupportedTypes() throws Exception {
+    var resolver = new JsonApiProtocolExceptionResolver(runtime);
+    var request = new MockHttpServletRequest();
+    var response = new MockHttpServletResponse();
+    var handler = new HandlerMethod(new Controller(), "api", JsonApiRequestContext.class);
+    var supported = List.of(MediaType.APPLICATION_JSON);
+    resolver.resolveException(
+        request, response, handler, new HttpMediaTypeNotAcceptableException(supported));
+    assertEquals("NOT_ACCEPTABLE", runtime.error().code());
+    assertEquals("Accept", Objects.requireNonNull(runtime.error().source()).header());
+    assertEquals("application/json", response.getHeader("Accept"));
+
+    response.reset();
+    resolver.resolveException(
+        request,
+        response,
+        handler,
+        new HttpMediaTypeNotSupportedException(MediaType.TEXT_PLAIN, supported, HttpMethod.PATCH));
+    assertEquals("UNSUPPORTED_MEDIA_TYPE", runtime.error().code());
+    assertEquals("Content-Type", Objects.requireNonNull(runtime.error().source()).header());
+    assertEquals("application/json", response.getHeader("Accept"));
+    assertEquals("application/json", response.getHeader("Accept-Patch"));
+  }
+
+  @Test
   void readFailureAndOrdinaryEndpoints() throws Exception {
     var result = mvc.perform(get("/read")).andExpect(status().isBadRequest()).andReturn();
     assertFalse(result.getResponse().getContentAsString().contains("secret"));
@@ -106,6 +144,22 @@ class JsonApiProtocolTest {
         .andExpect(status().isOk())
         .andExpect(content().string("plain"));
     assertThrows(jakarta.servlet.ServletException.class, () -> mvc.perform(get("/domain")));
+  }
+
+  @Test
+  void unsupportedMvcArgumentConversionIsAServerFailure() throws Exception {
+    var result =
+        mvc.perform(get("/unsupported/private-value"))
+            .andExpect(status().isInternalServerError())
+            .andExpect(content().contentType("application/vnd.api+json"))
+            .andReturn();
+    assertInstanceOf(
+        MethodArgumentConversionNotSupportedException.class, result.getResolvedException());
+    ErrorObject error = runtime.error();
+    assertEquals("RESOURCE_BINDING_FAILED", error.code());
+    assertEquals("Internal Server Error", error.title());
+    assertNull(error.detail());
+    assertNull(error.source());
   }
 
   @Test
@@ -119,11 +173,19 @@ class JsonApiProtocolTest {
             request, response, handler, new IllegalArgumentException("secret")));
     assertNull(
         resolver.resolveException(
+            request, response, handler, new TypeMismatchException("secret", Integer.class)));
+    assertNull(
+        resolver.resolveException(
+            request, response, handler, new ResponseStatusException(HttpStatus.FOUND)));
+    assertNull(
+        resolver.resolveException(
             request,
             response,
-            null,
-            new JsonApiDocumentReadException(
-                CodecFailureCategory.MALFORMED_JSON, "", SourceLocation.UNKNOWN, "secret")));
+            handler,
+            new IllegalStateException(new ResponseStatusException(HttpStatus.NOT_FOUND))));
+    assertNull(
+        resolver.resolveException(
+            request, response, null, new ResponseStatusException(HttpStatus.NOT_FOUND)));
     assertNull(
         resolver.resolveException(
             request,
@@ -134,8 +196,8 @@ class JsonApiProtocolTest {
   }
 
   @ParameterizedTest
-  @MethodSource("conversionFailures")
-  void conversionFailuresPreserveStatusCodeAndSafeTitle(
+  @MethodSource("documentAndStatusFailures")
+  void failuresPreserveStatusCodeAndSafeTitle(
       Exception failure, int status, String code, String title) throws Exception {
     var response = new MockHttpServletResponse();
     var handler = new HandlerMethod(new Controller(), "api", JsonApiRequestContext.class);
@@ -152,7 +214,7 @@ class JsonApiProtocolTest {
     assertEquals("application/vnd.api+json", response.getContentType());
   }
 
-  static java.util.stream.Stream<Arguments> conversionFailures() {
+  static java.util.stream.Stream<Arguments> documentAndStatusFailures() {
     var input =
         new org.springframework.http.server.ServletServerHttpRequest(new MockHttpServletRequest());
     var read =
@@ -201,7 +263,10 @@ class JsonApiProtocolTest {
             new HttpMessageConversionException("secret"),
             500,
             "RESOURCE_BINDING_FAILED",
-            "Internal Server Error"));
+            "Internal Server Error"),
+        Arguments.of(new ArticleGone(), 410, null, "Gone"),
+        Arguments.of(
+            new ResponseStatusException(599, "secret", null), 599, null, "Internal Server Error"));
   }
 
   @Test
@@ -311,15 +376,6 @@ class JsonApiProtocolTest {
     assertEquals("DUPLICATE_MEMBER", runtime.error().code());
   }
 
-  @Test
-  void explicitCharsetDoesNotPolluteProtocolContentType() throws Exception {
-    var response = new MockHttpServletResponse();
-    response.setCharacterEncoding("UTF-16");
-    new JsonApiDocumentResponseWriter(runtime)
-        .write(JsonApiDocument.withError(ErrorObject.ofTitle("x")), 400, response);
-    assertEquals("application/vnd.api+json", response.getHeader("Content-Type"));
-  }
-
   @ParameterizedTest
   @CsvSource({"UTF-8", "UTF-16", "ISO-8859-1"})
   void selectedWriterCannotRecodeProtocolErrors(String encoding) throws Exception {
@@ -332,42 +388,87 @@ class JsonApiProtocolTest {
     response.addHeader("Set-Cookie", "second=2");
     response.setContentLength(999);
     runtime.json = "{\"errors\":[{\"title\":\"café 日本語\"}]}";
-    var resolver = new JsonApiProtocolExceptionResolver(runtime);
-    var handler = new HandlerMethod(new Controller(), "api", JsonApiRequestContext.class);
-    assertNotNull(
-        resolver.resolveException(
-            new MockHttpServletRequest(),
-            response,
-            handler,
-            new JsonApiDocumentReadException(
-                CodecFailureCategory.MALFORMED_JSON, "", SourceLocation.UNKNOWN, "secret")));
-    assertEquals(400, response.getStatus());
+    var failure = new ErrorResponseException(HttpStatus.UNAUTHORIZED);
+    failure.setTitle("secret title");
+    failure.setDetail("secret detail");
+    var headers = failure.getHeaders();
+    headers.setContentType(MediaType.APPLICATION_PROBLEM_JSON);
+    headers.setContentLength(1234);
+    headers.set("content-encoding", "gzip");
+    headers.set(HttpHeaders.TRANSFER_ENCODING, "chunked");
+    headers.set(HttpHeaders.ETAG, "\"previous-body\"");
+    headers.add(HttpHeaders.VARY, "Accept-Encoding");
+    headers.add(HttpHeaders.WWW_AUTHENTICATE, "Basic realm=\"example\"");
+    headers.add(HttpHeaders.WWW_AUTHENTICATE, "Bearer");
+    resolveApiFailure(response, failure);
+    assertEquals(401, response.getStatus());
+    assertEquals("Unauthorized", runtime.error().title());
+    assertNull(runtime.error().code());
+    assertNull(runtime.error().detail());
+    assertNull(runtime.error().source());
     assertArrayEquals(
         runtime.json.getBytes(java.nio.charset.StandardCharsets.UTF_8),
         response.getContentAsByteArray());
     assertEquals("application/vnd.api+json", response.getContentType());
     assertEquals(response.getContentAsByteArray().length, response.getContentLength());
+    assertNull(response.getHeader("Content-Encoding"));
+    assertNull(response.getHeader("Transfer-Encoding"));
+    assertNull(response.getHeader("ETag"));
     assertEquals("https://example.com", response.getHeader("Access-Control-Allow-Origin"));
     assertEquals(List.of("first=1", "second=2"), List.copyOf(response.getHeaders("Set-Cookie")));
-    assertEquals(List.of("Origin", "Accept"), List.copyOf(response.getHeaders("Vary")));
+    assertEquals(
+        List.of("Origin", "Accept-Encoding", "Accept"), List.copyOf(response.getHeaders("Vary")));
+    assertEquals(
+        List.of("Basic realm=\"example\"", "Bearer"),
+        List.copyOf(response.getHeaders("WWW-Authenticate")));
   }
 
   @Test
-  void committedWriterIsUntouchedAndTransportFailuresAreNotRetried() throws Exception {
+  void serializationFallbackDropsExceptionHeadersEvenWhenTheStatusIsUnchanged() throws Exception {
+    runtime.failures = 1;
+    var failure = new ErrorResponseException(HttpStatus.INTERNAL_SERVER_ERROR);
+    failure.getHeaders().set(HttpHeaders.RETRY_AFTER, "30");
+    var response = new MockHttpServletResponse();
+    resolveApiFailure(response, failure);
+    assertEquals(500, response.getStatus());
+    assertEquals("RESPONSE_SERIALIZATION_FAILED", runtime.error().code());
+    assertNull(response.getHeader("Retry-After"));
+  }
+
+  @Test
+  void declaredMethodNotAllowedPreservesAllowOnMatchedHandlers() throws Exception {
+    var response = new MockHttpServletResponse();
+    resolveApiFailure(
+        response, new HttpRequestMethodNotSupportedException("POST", List.of("GET", "PATCH")));
+    assertEquals(405, response.getStatus());
+    assertEquals("GET, PATCH", response.getHeader("Allow"));
+    assertEquals("Method Not Allowed", runtime.error().title());
+  }
+
+  @Test
+  void committedResponsesAreUntouchedByStatusErrors() throws Exception {
+    var failure = new ErrorResponseException(HttpStatus.TOO_MANY_REQUESTS);
+    failure.getHeaders().set(HttpHeaders.RETRY_AFTER, "30");
     var response = new ModeAwareResponse();
     response.setCharacterEncoding("UTF-16");
     response.getWriter().write("existing");
     response.flushBuffer();
     int calls = runtime.calls;
-    new JsonApiDocumentResponseWriter(runtime).write(runtime.last, 400, response);
+    resolveApiFailure(response, failure);
     assertEquals(calls, runtime.calls);
     assertEquals(0, response.streamSelections);
+    assertEquals(200, response.getStatus());
+    assertEquals("existing", response.getContentAsString());
+    assertNull(response.getHeader("Retry-After"));
+  }
 
+  @Test
+  void uncommittedTransportFailureDropsExceptionHeadersWithoutRetrying() throws Exception {
     var broken =
         new ModeAwareResponse() {
           @Override
           public jakarta.servlet.ServletOutputStream getOutputStream() {
-            super.getOutputStream();
+            var stream = super.getOutputStream();
             return new jakarta.servlet.ServletOutputStream() {
               @Override
               public boolean isReady() {
@@ -382,22 +483,36 @@ class JsonApiProtocolTest {
 
               @Override
               public void write(int value) throws IOException {
+                stream.write(value);
                 throw new IOException("transport failure");
               }
             };
           }
         };
-    var resolver = new JsonApiProtocolExceptionResolver(runtime);
-    assertNotNull(
-        resolver.resolveException(
-            new MockHttpServletRequest(),
-            broken,
-            new HandlerMethod(new Controller(), "api", JsonApiRequestContext.class),
-            new JsonApiDocumentReadException(
-                CodecFailureCategory.MALFORMED_JSON, "", SourceLocation.UNKNOWN, "secret")));
+    broken.addHeader("Vary", "Origin");
+    broken.addHeader("Vary", "User-Agent");
+    var failure = new ErrorResponseException(HttpStatus.TOO_MANY_REQUESTS);
+    failure.getHeaders().set(HttpHeaders.RETRY_AFTER, "30");
+    failure.getHeaders().add("vary", "Accept-Encoding");
+
+    resolveApiFailure(broken, failure);
     assertEquals(1, broken.streamSelections);
     assertEquals(500, broken.getStatus());
+    assertEquals(0, broken.getContentLength());
     assertEquals(0, broken.getContentAsByteArray().length);
+    assertNull(broken.getHeader("Retry-After"));
+    assertEquals(List.of("Origin", "User-Agent", "Accept"), List.copyOf(broken.getHeaders("Vary")));
+  }
+
+  private void resolveApiFailure(MockHttpServletResponse response, Exception failure)
+      throws NoSuchMethodException {
+    assertNotNull(
+        new JsonApiProtocolExceptionResolver(runtime)
+            .resolveException(
+                new MockHttpServletRequest(),
+                response,
+                new HandlerMethod(new Controller(), "api", JsonApiRequestContext.class),
+                failure));
   }
 
   // Spring's mock does not enforce servlet writer/stream exclusion; this fixture does.
@@ -482,11 +597,26 @@ class JsonApiProtocolTest {
     }
 
     @JsonApiEndpoint
+    @GetMapping("/unsupported/{id}")
+    public void unsupported(@PathVariable("id") UnsupportedId id) {
+      fail("An unsupported argument reached the handler: " + id);
+    }
+
+    @JsonApiEndpoint
     @GetMapping("/domain")
     public String domain() {
       throw new IllegalStateException("secret");
     }
   }
+
+  interface UnsupportedId {}
+
+  @Retention(RetentionPolicy.RUNTIME)
+  @ResponseStatus(code = HttpStatus.GONE, reason = "private reason")
+  @interface Gone {}
+
+  @Gone
+  static class ArticleGone extends RuntimeException {}
 
   // A neutral contract double: records the complete document and emits a fixed, runtime-owned
   // representation. Production is never responsible for JSON serialization or runtime defaults.
