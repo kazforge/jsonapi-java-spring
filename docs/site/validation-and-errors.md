@@ -5,9 +5,8 @@ description: "Validate JSON:API request bodies and query parameters, understand 
 
 # Validate inputs and return safe JSON:API error documents {#validation-and-errors}
 
-On `@JsonApiEndpoint` handlers, the integration translates media-negotiation, query-parsing,
-document-read, and `@Valid` failures into safe JSON:API error documents, and lets controllers and
-`@RestControllerAdvice` return application-owned `JsonApiErrorResponse` documents.
+On `@JsonApiEndpoint` handlers, the adapter returns safe JSON:API errors for invalid requests
+and declared HTTP errors. Use `JsonApiErrorResponse` to return your own error documents.
 
 ## Request-body validation (`@Valid @RequestBody`) {#request-body-validation}
 
@@ -115,14 +114,30 @@ to their `@BindParam` keys.
 | `400 Bad Request` | `@JsonApiQueryParams` conversion failure or `@Valid` violation | `INVALID_QUERY_PARAMETER` | `source.parameter` when supplied |
 | `400 Bad Request` | `@Valid @RequestBody` create or typed PATCH violation | `INVALID_FIELD` or `INVALID_RESOURCE` | `source.pointer` when proven |
 | `400 Bad Request` | Other validation failure on an opted-in handler | `INVALID_REQUEST` | Omitted |
+| `400 Bad Request` | Invalid MVC argument, such as a malformed UUID path variable | `INVALID_ARGUMENT` | Omitted |
 | `406 Not Acceptable` | `Accept` header cannot be satisfied by bare `application/vnd.api+json` | `NOT_ACCEPTABLE` | `source.header: "Accept"` |
 | `409 Conflict` | Resource `PATCH` body `type` or `id` conflicts with endpoint route identity | `ENDPOINT_IDENTITY_MISMATCH` | Omitted |
 | `415 Unsupported Media Type` | Request body does not use valid `application/vnd.api+json` | `UNSUPPORTED_MEDIA_TYPE` | `source.header: "Content-Type"` |
-| `500 Internal Server Error` | Server/endpoint configuration or mapping failure during request binding | `RESOURCE_BINDING_FAILED` | Omitted |
+| `500 Internal Server Error` | Unsupported MVC conversion or server-side request binding failure | `RESOURCE_BINDING_FAILED` | Omitted |
 | `500 Internal Server Error` | Response serialization failure (including disallowed `include` after a `POST`/`PATCH` mutation handler) | `RESPONSE_SERIALIZATION_FAILED` | Omitted |
 
-Application exceptions outside these categories, including route-argument conversion failures and
-`ResponseStatusException`, follow ordinary Spring exception handling.
+## Standard MVC and status errors {#standard-mvc-and-status-errors}
+
+Spring converts controller arguments before invoking the controller. On an `@JsonApiEndpoint`,
+an invalid [UUID path variable](getting-started.md#implement-a-first-controller) returns
+`400 Bad Request` with `INVALID_ARGUMENT` by default. Unsupported server-side conversions
+return `500 Internal Server Error`.
+
+Exceptions using `ResponseStatusException`, `ErrorResponse` or `@ResponseStatus` retain their
+HTTP error status and applicable headers. The default JSON:API response omits exception messages
+and details.
+
+Application exception handlers take precedence. With `spring.mvc.problemdetails.enabled=true`,
+Spring Boot's Problem Details advice can also handle exceptions first and return
+`application/problem+json`.
+
+Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
+messages or source pointers.
 
 ## Application and domain errors (`JsonApiErrorResponse`) {#application-and-domain-errors}
 

@@ -14,6 +14,7 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
@@ -186,6 +187,7 @@ class ApplicationErrorIntegrationTest {
     }
   }
 
+  @ResponseStatus(HttpStatus.LOCKED)
   static class ArticleLocked extends RuntimeException {
     ArticleLocked() {
       super("secret internal state");

@@ -10,6 +10,7 @@ import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
 import com.kazforge.jsonapi.query.JsonApiQueryException;
 import com.kazforge.jsonapi.query.QueryDiagnostic;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
+import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -24,6 +25,7 @@ import org.springframework.http.HttpInputMessage;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.GenericHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -129,9 +131,12 @@ public final class JsonApiRelationshipHttpMessageConverter
   @Override
   public boolean canWrite(
       @Nullable Type type, @Nullable Class<?> valueClass, @Nullable MediaType mediaType) {
+    // Leave Spring exception advice's ProblemDetail to its own converter.
     return relationshipContext() != null
         && isApplicationBody(resolve(type, valueClass))
-        && (valueClass == null || isApplicationBody(valueClass));
+        && (valueClass == null
+            || (!ProblemDetail.class.isAssignableFrom(valueClass)
+                && isApplicationBody(valueClass)));
   }
 
   @Override

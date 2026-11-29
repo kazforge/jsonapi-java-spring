@@ -161,9 +161,9 @@ JSON:API requires a `PATCH` request's `data.type` and `data.id` to match the end
 trust the request body alone to decide which persisted record to modify.
 
 Annotate the `@PatchMapping` method with `@JsonApiPatchTarget("<type>")`
-(`com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget`). Before reading the request body,
-`JsonApiResourceHttpMessageConverter` resolves the addressed resource ID from Spring's matched
-`{id}` URI template variable and validates the incoming document against that `EndpointIdentity`:
+(`com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget`). The body must match the declared type
+and the original `{id}` route value exactly. Even on a handler that takes `@PathVariable UUID`,
+UUID spellings that differ only in case still conflict as JSON:API IDs.
 
 ```java
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;

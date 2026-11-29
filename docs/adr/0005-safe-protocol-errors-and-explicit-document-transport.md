@@ -17,6 +17,15 @@ query and document-read failures. Use fixed titles and diagnostic codes, retaini
 query parameter attribution but never exception messages. Classify these as 406/415 or 400;
 do not classify arbitrary mapping, validation or application failures as request errors.
 
+For matched resource or relationship handlers, also translate Spring MVC method-argument type
+mismatches to safe 400 responses and unsupported conversions to 500. After the specific
+protocol and validation classifications, preserve declared 4xx/5xx statuses from `ErrorResponse`
+or merged exception `@ResponseStatus` metadata. Use fixed status titles and omit exception
+content and unproven sources. Retain applicable status headers while the document writer supplies
+representation and framing metadata. Place the resolver after Spring's `@ExceptionHandler`
+resolver, so application advice and explicitly enabled Boot ProblemDetails advice retain their
+normal precedence. Explicit application errors remain available through ADR 0008.
+
 For Spring request-body validation on a successfully bound create or typed resource PATCH DTO,
 translate `MethodArgumentNotValidException` into safe field and object errors. Attribution is
 limited to the bound target in the current dispatch. Translate Jakarta Validation nodes to

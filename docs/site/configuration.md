@@ -21,7 +21,7 @@ without exposing the converter as a bean.
 | --- | --- |
 | Representation | A `RepresentationPolicy` bean for the default runtime; [include paths](queries-and-representation.md#include-related-resources) are denied by default. |
 | Runtime | A `JsonApi` bean to replace the runtime built from Boot's `JsonMapper`. |
-| Protocol errors | A `JsonApiProtocolExceptionResolver` bean. The starter uses it in the MVC resolver chain after application `@ExceptionHandler` methods. |
+| Error handling | A `JsonApiProtocolExceptionResolver` bean replaces the [default error handling](validation-and-errors.md#standard-mvc-and-status-errors) for JSON:API endpoints. |
 | Document writer or media negotiation advice | A bean of type `JsonApiDocumentResponseWriter` or `JsonApiMediaNegotiationAdvice` replaces the corresponding default. |
 
 ## Custom `JsonApi` runtime {#custom-jsonapi-runtime}

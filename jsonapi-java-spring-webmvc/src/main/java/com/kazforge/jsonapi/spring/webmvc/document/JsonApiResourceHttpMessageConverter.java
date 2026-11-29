@@ -20,6 +20,7 @@ import com.kazforge.jsonapi.query.QueryDiagnostic;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyBinding;
+import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -43,6 +44,7 @@ import org.springframework.http.HttpInputMessage;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.MediaType;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.GenericHttpMessageConverter;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -278,6 +280,7 @@ public final class JsonApiResourceHttpMessageConverter
     // later.
     return context != null
         && context.primaryDataContext() == PrimaryDataContext.RESOURCE
+        && (valueClass == null || !ProblemDetail.class.isAssignableFrom(valueClass))
         && supportsBodyType(type, valueClass);
   }
 

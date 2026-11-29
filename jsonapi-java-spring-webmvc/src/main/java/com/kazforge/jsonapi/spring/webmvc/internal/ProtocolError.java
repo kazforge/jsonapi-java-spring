@@ -10,6 +10,7 @@ public enum ProtocolError {
   INVALID_REQUEST_DOCUMENT(
       HttpStatus.BAD_REQUEST, "INVALID_REQUEST_DOCUMENT", "Invalid JSON:API resource document"),
   INVALID_REQUEST(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Invalid request"),
+  INVALID_ARGUMENT(HttpStatus.BAD_REQUEST, "INVALID_ARGUMENT", "Invalid request argument"),
   INVALID_QUERY_PARAMETER(
       HttpStatus.BAD_REQUEST, "INVALID_QUERY_PARAMETER", "Invalid query parameter"),
   UNSUPPORTED_QUERY_PARAMETER(
