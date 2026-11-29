@@ -121,7 +121,8 @@ to their `@BindParam` keys.
 | `500 Internal Server Error` | Server/endpoint configuration or mapping failure during request binding | `RESOURCE_BINDING_FAILED` | Omitted |
 | `500 Internal Server Error` | Response serialization failure (including disallowed `include` after a `POST`/`PATCH` mutation handler) | `RESPONSE_SERIALIZATION_FAILED` | Omitted |
 
-Application exceptions outside these categories follow ordinary Spring exception handling.
+Application exceptions outside these categories, including route-argument conversion failures and
+`ResponseStatusException`, follow ordinary Spring exception handling.
 
 ## Application and domain errors (`JsonApiErrorResponse`) {#application-and-domain-errors}
 
@@ -152,6 +153,8 @@ public class ArticleErrorAdvice {
 ```
 
 Here `ArticleNotFoundException` is an illustrative application exception thrown by `ArticleService`.
+Use the same pattern for other application errors, such as rejecting unsupported client-generated
+IDs with `403 Forbidden` and `source.pointer: "/data/id"`.
 
 - Use `JsonApiErrorResponse.of(error)` or `JsonApiErrorResponse.of(List.of(...))`, and chain
   `.withMeta(...)`, `.withLinks(...)`, or `.withJsonApi(...)` when top-level document envelope

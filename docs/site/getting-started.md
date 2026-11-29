@@ -36,7 +36,7 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    The starter includes WebMVC, validation, and the Core **0.6.0** Jackson 3 runtime. It builds
+    The starter includes WebMVC, validation, and the Core Jackson 3 runtime. It builds
     `JsonApi` from Boot's `JsonMapper` and installs the endpoint and PATCH validation support.
     Its default converters go on the server builder only; `RestClient` and `RestTemplate` are
     unaffected. No `WebMvcConfigurer` is needed. See [Configuration](configuration.md#spring-boot-auto-configuration)
@@ -158,13 +158,14 @@ Choose your setup below; both use the same resource records and controller.
 
 ## 2. Define the resource DTOs {#define-the-resource-dtos}
 
-Define `Person` and `Article` in separate source files:
+Define `Person`, `Article`, and a separate create request DTO:
 
 ```java
 import com.kazforge.jsonapi.annotation.JsonApiAttribute;
 import com.kazforge.jsonapi.annotation.JsonApiId;
 import com.kazforge.jsonapi.annotation.JsonApiRelationship;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
+import com.kazforge.jsonapi.core.model.ResourceIdentifier;
 import jakarta.validation.constraints.NotBlank;
 import org.jspecify.annotations.Nullable;
 
@@ -175,13 +176,19 @@ public record Person(
 
 @JsonApiResource(type = "articles")
 public record Article(
-    @JsonApiId @Nullable String id,
-    @JsonApiAttribute @NotBlank @Nullable String title,
+    @JsonApiId String id,
+    @JsonApiAttribute String title,
     @JsonApiRelationship @Nullable Person author) {}
+
+@JsonApiResource(type = "articles")
+public record ArticleCreateRequest(
+    @JsonApiId @Nullable String id,
+    @JsonApiAttribute @NotBlank String title,
+    @JsonApiRelationship @Nullable ResourceIdentifier author) {}
 ```
 
-`Article.id` is nullable so clients can omit it when creating an article. The server assigns
-the ID before returning the resource. See the
+The create DTO accepts an optional ID and author identifier. The service assigns the ID
+and resolves the author before returning the resource. See the
 [Core resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/) for mapping details.
 
 ## 3. Implement a first JSON:API controller {#implement-a-first-controller}
@@ -211,8 +218,8 @@ public class ArticleController {
     }
 
     @PostMapping
-    public ResponseEntity<Article> create(@Valid @RequestBody Article input) {
-        Article created = articleService.create(input.title());
+    public ResponseEntity<Article> create(@Valid @RequestBody ArticleCreateRequest input) {
+        Article created = articleService.create(input);
         return ResponseEntity.created(URI.create("/articles/" + created.id()))
             .body(created);
     }
@@ -225,7 +232,9 @@ public class ArticleController {
 ```
 
 Throughout this guide, `ArticleService` (`articleService`) is illustrative application code that
-owns ID allocation, authorization, and persistence.
+owns ID allocation, authorization, and persistence. If your service does not support
+client-generated IDs, reject a supplied ID with `403 Forbidden` (see
+[Application and domain errors](validation-and-errors.md#application-and-domain-errors)).
 
 !!! warning "Do not set `consumes` or `produces` on `@JsonApiEndpoint` mappings"
     Spring evaluates `@RequestMapping(consumes = ..., produces = ...)` conditions during handler
@@ -240,10 +249,18 @@ POST /articles
 Content-Type: application/vnd.api+json
 Accept: application/vnd.api+json
 
-{"data":{"type":"articles","attributes":{"title":"Working with JSON:API"}}}
+{
+  "data": {
+    "type": "articles",
+    "attributes": {"title": "Working with JSON:API"},
+    "relationships": {
+      "author": {"data": {"type": "people", "id": "7"}}
+    }
+  }
+}
 ```
 
-Suppose `articleService.create(...)` assigns ID `"42"` and links author `"7"` (`Ada`). The endpoint
+Suppose the service assigns ID `"42"` and resolves author `"7"` (`Ada`). The endpoint
 responds with `201 Created`, `Location: /articles/42`, `Content-Type: application/vnd.api+json`, and
 `Vary: Accept`:
 
@@ -294,6 +311,8 @@ For envelope members, chain `withMeta`, `withLinks`, or `withJsonApi`. `JsonApiR
 for non-null resources and collections.
 
 ## Complete runnable examples {#complete-runnable-examples}
+
+- [Reference application](https://github.com/kazforge/jsonapi-java-demo) — a persistent Article/Person API with Spring Boot and PostgreSQL.
 
 <!-- x-release-please-start-version -->
 
