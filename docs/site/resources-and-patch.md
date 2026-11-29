@@ -18,6 +18,21 @@ public List<Article> list() {
 }
 ```
 
+To delete an article, add a resource DELETE handler:
+
+```java
+import org.springframework.web.bind.annotation.DeleteMapping;
+
+@DeleteMapping("/{id}")
+public ResponseEntity<Void> delete(@PathVariable("id") String id) {
+    articleService.delete(id);
+    return ResponseEntity.noContent().build();
+}
+```
+
+Unlike a [relationship DELETE](relationships.md#to-many-relationship-linkage), this deletes the
+article itself.
+
 Returning `ResponseEntity.noContent().build()` (`204 No Content`) or a plain Java `null` produces a
 bodyless HTTP response. This is different from an absent single resource, which keeps an explicit
 `"data": null` primary member (see below).
@@ -69,13 +84,9 @@ return JsonApiNullableResponse.of(articleService.author(id))
 its dedicated response contracts; see [Relationship linkage](relationships.md).
 
 !!! note "Reading relationship linkage on `POST` create requests"
-    In [Getting started](getting-started.md#define-the-resource-dtos), `Article` declared
-    `@JsonApiRelationship @Nullable Person author` so response writes can optionally include the
-    loaded `Person` resource. If a `POST /articles` request body also supplies initial relationship
-    linkage under `data.relationships.author.data`, use a create DTO whose relationship field is
-    `ResourceIdentifier` (`@JsonApiRelationship @Nullable ResourceIdentifier author`). Built-in
-    request binding reads relationship linkage as identifiers rather than hydrating related DTOs;
-    see the [Core Resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/#write-relationships-read-linkage).
+    The `ArticleCreateRequest` from [Getting started](getting-started.md#define-the-resource-dtos)
+    binds author linkage as a `ResourceIdentifier`, not a loaded `Person`.
+    See the [Core Resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/#write-relationships-read-linkage).
 
 ## Top-level metadata and links (`JsonApiResponse<T>`) {#top-level-metadata-and-links}
 
@@ -168,8 +179,9 @@ public Article update(@Valid @RequestBody ArticlePatch patch) {
 }
 ```
 
-`@JsonApiPatchTarget` declares the target identity for a PATCH method; the controller or method must
-still be opted in with `@JsonApiEndpoint`.
+`@JsonApiPatchTarget` validates the body ID against the matched route before binding, so
+`patch.id()` can be used directly. The controller or method must still be opted in with
+`@JsonApiEndpoint`.
 
 Inside your application service, pattern-match on `PatchPresence` to apply only the supplied changes:
 

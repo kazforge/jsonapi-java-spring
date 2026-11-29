@@ -20,8 +20,8 @@ with `search` below to accept filters and page numbers on that same route.
 import com.kazforge.jsonapi.query.JsonApiQuery;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiQueryParams;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
-import jakarta.validation.constraints.NotNull;
 import java.util.List;
 import org.jspecify.annotations.Nullable;
 import org.springframework.web.bind.annotation.BindParam;
@@ -31,8 +31,8 @@ public enum Status { DRAFT, PUBLISHED }
 
 public record ArticleQuery(
     @BindParam("filter[status]") @Nullable Status status,
-    @BindParam("page[number]") @NotNull @Min(1) Integer number,
-    @BindParam("page[size]") @NotNull @Min(1) Integer size,
+    @BindParam("page[number]") @Min(1) @Nullable Integer number,
+    @BindParam("page[size]") @Min(1) @Max(100) @Nullable Integer size,
     JsonApiQuery requested) {}
 
 // Inside @RestController @RequestMapping("/articles") @JsonApiEndpoint ArticleController:
@@ -58,6 +58,30 @@ Accept: application/vnd.api+json
 - Your application service executes the query and may return `JsonApiResponse<List<Article>>` to
   attach pagination `links` and `meta`, or `JsonApiNullableResponse<T>` for one optional resource
   (see [Resources and PATCH](resources-and-patch.md#top-level-metadata-and-links)).
+
+Choose defaults in your service (for example, page 1 and size 20). Map allowed sort fields
+to your database query and use a stable tie-breaker. If you use Spring Data, convert the
+query to a `Pageable` in your service. Replace the `search` handler above to return pagination
+metadata and links:
+
+```java
+import com.kazforge.jsonapi.core.model.Links;
+import com.kazforge.jsonapi.core.model.Meta;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResponse;
+import java.util.Map;
+import org.springframework.data.domain.Page;
+
+@GetMapping
+public JsonApiResponse<List<Article>> search(@Valid @JsonApiQueryParams ArticleQuery query) {
+    Page<Article> page = articleService.searchPage(query);
+    return JsonApiResponse.of(page.getContent())
+        .withMeta(Meta.of(Map.of("total", page.getTotalElements())))
+        .withLinks(Links.ofLinks(paginationLinks(query, page)));
+}
+```
+
+Here `searchPage` returns a page of resource DTOs. Your `paginationLinks` helper builds
+the link map and preserves other query parameters.
 
 ### Cursor pagination and repeated parameters {#cursor-pagination-and-repeated-parameters}
 
@@ -202,6 +226,7 @@ When `articleService.search(query)` loads the authorized `Person("7", "Ada")` on
 }
 ```
 
+Sparse fieldsets control serialized fields, not database projections.
 There is no manual serialization step in the controller. The same selection rules apply to
 `JsonApiNullableResponse<T>`: for an absent single resource, an explicit permitted include still
 produces `"included":[]`, while unknown or denied paths keep the same diagnostics. See Core's
