@@ -18,7 +18,11 @@ import tools.jackson.databind.json.JsonMapper;
     classes = ArticleApplication.class,
     properties = "spring.mvc.problemdetails.enabled=true",
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import({BootHttpTest.Linkage.class, ApplicationPolicyTest.ValidationAdvice.class})
+@Import({
+  BootHttpTest.Linkage.class,
+  BootHttpTest.Commands.class,
+  ApplicationPolicyTest.ValidationAdvice.class
+})
 class ProblemDetailsHttpTest {
   private static final String API = "application/vnd.api+json";
   private static final String PROBLEM = "application/problem+json";
@@ -44,6 +48,25 @@ class ProblemDetailsHttpTest {
   }
 
   @Test
+  void enabledAdviceKeepsCreatePolicyStatusWithoutExposingTheCause() throws Exception {
+    var request =
+        request("/uuid/articles")
+            .header("Content-Type", API)
+            .POST(
+                HttpRequest.BodyPublishers.ofString(
+                    """
+                    {"data":{"type":"articles","id":"private-not-a-uuid"}}
+                    """))
+            .build();
+    try (var client = HttpClient.newHttpClient()) {
+      var response = assertProblem(client, request, 403);
+      assertFalse(response.body().contains("private"));
+      assertFalse(response.body().contains("JsonApiMappingException"));
+      assertFalse(response.body().contains("Client-generated IDs are not allowed on create"));
+    }
+  }
+
+  @Test
   void higherPriorityApplicationAdviceStillWritesExplicitJsonApiErrors() throws Exception {
     var request =
         request("/articles/42")
@@ -64,12 +87,14 @@ class ProblemDetailsHttpTest {
     }
   }
 
-  private void assertProblem(HttpClient client, HttpRequest request, int status) throws Exception {
+  private HttpResponse<String> assertProblem(HttpClient client, HttpRequest request, int status)
+      throws Exception {
     var response = client.send(request, HttpResponse.BodyHandlers.ofString());
     assertEquals(status, response.statusCode(), response::body);
     assertEquals(
         PROBLEM, response.headers().firstValue("Content-Type").orElseThrow(), response::body);
     assertEquals(status, mapper.readTree(response.body()).path("status").asInt());
+    return response;
   }
 
   private HttpRequest.Builder request(String path) {

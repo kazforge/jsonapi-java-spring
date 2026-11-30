@@ -68,8 +68,8 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    Also add `com.kazforge:jsonapi-java-jackson3:0.6.0` for the
-    [Core runtime](https://jsonapi.kazforge.com/core/0.6.0/getting-started/) used below, and
+    Also add `com.kazforge:jsonapi-java-jackson3:0.7.0` for the
+    [Core runtime](https://jsonapi.kazforge.com/core/0.7.0/getting-started/) used below, and
     a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
     default message interpolator needs a Jakarta EL implementation. If your servlet container does
     not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
@@ -187,9 +187,9 @@ public record ArticleCreateRequest(
     @JsonApiRelationship @Nullable ResourceIdentifier author) {}
 ```
 
-The create DTO accepts an optional ID and author identifier. The service assigns the ID
-and resolves the author before returning the resource. See the
-[Core resources guide](https://jsonapi.kazforge.com/core/0.6.0/resources/) for mapping details.
+The service assigns the ID and resolves the author before returning the resource. Core's Jackson
+runtime requires a mapped `@JsonApiId` or `@JsonApiLocalId` property, even when the request sends
+neither identifier. See the [Core resources guide](https://jsonapi.kazforge.com/core/0.7.0/resources/).
 
 ## 3. Implement a first JSON:API controller {#implement-a-first-controller}
 
@@ -218,6 +218,7 @@ public class ArticleController {
     }
 
     @PostMapping
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
     public ResponseEntity<Article> create(@Valid @RequestBody ArticleCreateRequest input) {
         Article created = articleService.create(input);
         return ResponseEntity.created(URI.create("/articles/" + created.id()))
@@ -232,9 +233,15 @@ public class ArticleController {
 ```
 
 Throughout this guide, `ArticleService` (`articleService`) is illustrative application code that
-owns ID allocation, authorization, and persistence. If your service does not support
-client-generated IDs, reject a supplied ID with `403 Forbidden` (see
-[Application and domain errors](validation-and-errors.md#application-and-domain-errors)).
+owns ID allocation, authorization, and persistence. On this resource POST,
+`allowClientGeneratedIds = false` rejects a valid primary `data.id` with `403 Forbidden` before DTO
+construction or Bean Validation. Document shape and resource type are checked first. A `lid` or a related resource's
+`id` is still allowed. See the [error response](validation-and-errors.md#default-protocol-error-reference).
+
+Client-generated IDs are allowed by default. A method-level `@JsonApiEndpoint` replaces the
+controller annotation in full, so a bare method annotation restores that default. The policy has
+no effect on PATCH, relationship POST, or response writing. A custom runtime that does not
+implement rejection fails with `500 RESOURCE_BINDING_FAILED`; there is no second binding attempt.
 
 If your service uses UUIDs, let Spring convert the route variable:
 

@@ -220,6 +220,28 @@ class BootHttpTest {
   }
 
   @Test
+  void rejectsClientIdBeforeUuidConversion() throws Exception {
+    var response =
+        exchange(
+            "POST",
+            "/uuid/articles",
+            """
+            {"data":{"type":"articles","id":"private-not-a-uuid"}}
+            """,
+            API,
+            API);
+    assertEquals(403, response.statusCode(), response::body);
+    assertEquals(API, response.headers().firstValue("Content-Type").orElseThrow());
+    assertEquals(
+        mapper.readTree(
+            """
+            {"errors":[{"status":"403","code":"CLIENT_GENERATED_ID_NOT_ALLOWED",
+                        "title":"Client-generated IDs are not allowed","source":{"pointer":"/data/id"}}]}
+            """),
+        body(response));
+  }
+
+  @Test
   void negotiatesOnlyOnMarkedHandlers() throws Exception {
     assertEquals(406, exchange("GET", "/articles/42", "", API, JSON).statusCode());
     assertEquals(415, exchange("POST", "/articles", PATCH, JSON, API).statusCode());
@@ -324,7 +346,9 @@ class BootHttpTest {
   }
 
   @RestController
-  @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+  @JsonApiEndpoint(
+      primaryDataContext = PrimaryDataContext.RELATIONSHIP,
+      allowClientGeneratedIds = false)
   static class Linkage {
     private final AtomicInteger reads = new AtomicInteger();
 
@@ -371,6 +395,13 @@ class BootHttpTest {
   @RestController
   @JsonApiEndpoint
   static class Commands {
+    @PostMapping("/uuid/articles")
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
+    ResponseEntity<Void> create(@RequestBody UuidArticle article) {
+      assertNull(article.id());
+      return ResponseEntity.noContent().build();
+    }
+
     @PatchMapping("/groups/{id}/articles/{articleId}")
     @JsonApiPatchTarget(value = "articles", idVariable = "articleId")
     ResponseEntity<Void> command(@RequestBody PatchCommand<Article> command) {
@@ -379,15 +410,16 @@ class BootHttpTest {
     }
 
     @PatchMapping("/uuid/articles/{id}")
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
     @JsonApiPatchTarget("articles")
-    ResponseEntity<Void> uuidPatch(@PathVariable("id") UUID id, @RequestBody UuidPatch changes) {
+    ResponseEntity<Void> uuidPatch(@PathVariable("id") UUID id, @RequestBody UuidArticle changes) {
       assertEquals(id, changes.id());
       return ResponseEntity.noContent().build();
     }
   }
 
   @JsonApiResource(type = "articles")
-  record UuidPatch(@JsonApiId UUID id) {}
+  record UuidArticle(@JsonApiId UUID id) {}
 
   @RestController
   @JsonApiEndpoint

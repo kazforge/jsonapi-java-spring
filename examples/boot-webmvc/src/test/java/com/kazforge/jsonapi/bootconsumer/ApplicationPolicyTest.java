@@ -35,12 +35,18 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.WebApplicationContext;
+import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
     classes = ArticleApplication.class,
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@Import({ApplicationPolicyTest.Policy.class, ApplicationPolicyTest.ValidationAdvice.class})
+@Import({
+  ApplicationPolicyTest.Policy.class,
+  ApplicationPolicyTest.ValidationAdvice.class,
+  BootHttpTest.Commands.class,
+  ApplicationPolicyTest.CreateAdvice.class
+})
 class ApplicationPolicyTest {
   private static final String API = "application/vnd.api+json";
   @Autowired WebApplicationContext context;
@@ -89,6 +95,19 @@ class ApplicationPolicyTest {
     var error = mapper.readTree(result.getContentAsByteArray()).at("/errors/0");
     assertEquals("INVALID_FIELD", error.path("code").asString());
     assertEquals("/data/attributes/title", error.at("/source/pointer").asString());
+  }
+
+  @Test
+  void applicationAdviceCanHandleCreateIdRejection() throws Exception {
+    mvc.perform(
+            post("/uuid/articles")
+                .contentType(API)
+                .content(
+                    """
+                    {"data":{"type":"articles","id":"private-client-id"}}
+                    """))
+        .andExpect(status().isForbidden())
+        .andExpect(header().string("X-Handled-By", "application"));
   }
 
   @Test
@@ -145,6 +164,18 @@ class ApplicationPolicyTest {
         throws MethodArgumentNotValidException {
       return ResponseEntity.status(422)
           .body(JsonApiErrorResponse.fromValidation(request, failure).orElseThrow(() -> failure));
+    }
+  }
+
+  @RestControllerAdvice(assignableTypes = BootHttpTest.Commands.class)
+  @Order(-1)
+  static class CreateAdvice {
+    @ExceptionHandler
+    @SuppressWarnings("unused") // Invoked by MVC's exception-handler resolver.
+    ResponseEntity<Void> rejected(ResponseStatusException failure) {
+      return ResponseEntity.status(failure.getStatusCode())
+          .header("X-Handled-By", "application")
+          .build();
     }
   }
 }
