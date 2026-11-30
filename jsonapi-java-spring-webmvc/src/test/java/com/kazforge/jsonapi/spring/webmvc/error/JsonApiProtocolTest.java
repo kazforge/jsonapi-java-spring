@@ -224,6 +224,8 @@ class JsonApiProtocolTest {
             SourceLocation.UNKNOWN,
             "secret");
     var mapping = new JsonApiMappingException(MappingDiagnostic.RESOURCE_TYPE_MISMATCH, "secret");
+    var rejectedId =
+        new JsonApiMappingException(MappingDiagnostic.CLIENT_GENERATED_ID_NOT_ALLOWED, "secret");
     return java.util.stream.Stream.of(
         Arguments.of(
             new HttpMessageNotReadableException(
@@ -265,6 +267,22 @@ class JsonApiProtocolTest {
             "RESOURCE_BINDING_FAILED",
             "Internal Server Error"),
         Arguments.of(new ArticleGone(), 410, null, "Gone"),
+        Arguments.of(
+            new ResponseStatusException(HttpStatus.FORBIDDEN, null, mapping),
+            403,
+            null,
+            "Forbidden"),
+        Arguments.of(
+            new ResponseStatusException(
+                HttpStatus.FORBIDDEN, null, new IllegalStateException(rejectedId)),
+            403,
+            null,
+            "Forbidden"),
+        Arguments.of(
+            new ResponseStatusException(HttpStatus.CONFLICT, null, rejectedId),
+            409,
+            null,
+            "Conflict"),
         Arguments.of(
             new ResponseStatusException(599, "secret", null), 599, null, "Internal Server Error"));
   }

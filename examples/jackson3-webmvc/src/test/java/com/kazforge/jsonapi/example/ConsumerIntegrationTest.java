@@ -4,13 +4,24 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.kazforge.jsonapi.annotation.JsonApiAttribute;
+import com.kazforge.jsonapi.annotation.JsonApiLocalId;
+import com.kazforge.jsonapi.annotation.JsonApiRelationship;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
+import com.kazforge.jsonapi.core.model.ResourceIdentifier;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.SpringVersion;
 import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockServletContext;
@@ -19,6 +30,8 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -34,7 +47,8 @@ class ConsumerIntegrationTest {
   void setup() {
     context = new AnnotationConfigWebApplicationContext();
     context.setServletContext(new MockServletContext());
-    context.register(ConsumerConfiguration.class, NullableArticleController.class);
+    context.register(
+        ConsumerConfiguration.class, NullableArticleController.class, DraftController.class);
     context.refresh();
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
   }
@@ -64,6 +78,122 @@ class ConsumerIntegrationTest {
     assertEquals("articles", body.at("/data/type").asString());
     assertEquals("42", body.at("/data/id").asString());
     assertEquals("Created without ID", body.at("/data/attributes/title").asString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "",
+        """
+        "lid":"draft-1","relationships":{"author":{"data":{"type":"people","id":"7"}}},
+        """
+      })
+  void draftWithoutPersistentIdReachesHandler(String members) throws Exception {
+    mvc.perform(
+            post("/drafts")
+                .contentType(JSON_API)
+                .content(
+                    """
+                    {"data":{"type":"articles",%s"attributes":{"title":"First draft"}}}
+                    """
+                        .formatted(members)))
+        .andExpect(status().isCreated());
+    Draft draft = Objects.requireNonNull(context.getBean(DraftController.class).lastDraft);
+    assertEquals("First draft", draft.title());
+    if (!members.isEmpty()) {
+      assertEquals("draft-1", draft.localId());
+      assertEquals(ResourceIdentifier.of("people", "7"), draft.author());
+    }
+  }
+
+  @Test
+  void primaryIdIsForbiddenBeforeDtoConstructionOrValidation() throws Exception {
+    int constructions = Draft.constructions.get();
+    var result =
+        mvc.perform(
+                post("/drafts")
+                    .contentType(JSON_API)
+                    .content(
+                        """
+                        {"data":{"type":"articles","id":"private-id","attributes":{"title":""}}}
+                        """))
+            .andExpect(status().isForbidden())
+            .andExpect(content().contentType(JSON_API))
+            .andReturn();
+    assertEquals(
+        mapper.readTree(
+            """
+            {"errors":[{"status":"403","code":"CLIENT_GENERATED_ID_NOT_ALLOWED",
+                        "title":"Client-generated IDs are not allowed","source":{"pointer":"/data/id"}}]}
+            """),
+        body(result));
+    assertEquals(constructions, Draft.constructions.get());
+    assertNull(context.getBean(DraftController.class).lastDraft);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "{\"data\":{\"type\":\"articles\",\"id\":17}} | UNEXPECTED_TOKEN",
+        "{\"data\":{\"type\":\"people\",\"id\":\"7\"}} | RESOURCE_TYPE_MISMATCH",
+        "{\"data\":[{\"type\":\"articles\",\"id\":\"7\"}]} | AGGREGATE_VALIDATION"
+      })
+  void invalidCreateDocumentsRetainTheirDiagnostics(String input, String code) throws Exception {
+    var result =
+        mvc.perform(post("/drafts").contentType(JSON_API).content(input))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+    assertEquals(code, body(result).at("/errors/0/code").asString());
+    assertNull(context.getBean(DraftController.class).lastDraft);
+  }
+
+  @Test
+  void acceptedDraftRetainsValidationSource() throws Exception {
+    var result =
+        mvc.perform(
+                post("/drafts")
+                    .contentType(JSON_API)
+                    .content(
+                        """
+                        {"data":{"type":"articles","attributes":{"title":""}}}
+                        """))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+    var error = body(result).at("/errors/0");
+    assertEquals("INVALID_FIELD", error.path("code").asString());
+    assertEquals("/data/attributes/title", error.at("/source/pointer").asString());
+    assertNull(context.getBean(DraftController.class).lastDraft);
+  }
+
+  @Test
+  void invalidMappingIsNotReportedAsAClientIdRejection() throws Exception {
+    var result =
+        mvc.perform(
+                post("/unmapped-identity")
+                    .contentType(JSON_API)
+                    .content(
+                        """
+                        {"data":{"type":"articles","id":"7"}}
+                        """))
+            .andExpect(status().isInternalServerError())
+            .andReturn();
+    assertEquals("RESOURCE_BINDING_FAILED", body(result).at("/errors/0/code").asString());
+  }
+
+  @Test
+  void methodAnnotationRestoresDefaultAllowOnRejectingController() throws Exception {
+    var result =
+        mvc.perform(
+                post("/identified-drafts")
+                    .contentType(JSON_API)
+                    .content(
+                        """
+                        {"data":{"type":"articles","id":"client-1","attributes":{"title":"First draft"}}}
+                        """))
+            .andExpect(status().isOk())
+            .andReturn();
+    assertEquals("client-1", body(result).at("/data/id").asString());
   }
 
   @ParameterizedTest
@@ -282,6 +412,44 @@ class ConsumerIntegrationTest {
     assertEquals(status, body.at("/errors/0/status").asString());
     assertFalse(body.has("data"));
     assertFalse(result.getResponse().getContentAsString().contains("private"));
+  }
+
+  @JsonApiResource(type = "articles")
+  record Draft(
+      @JsonApiLocalId @Nullable String localId,
+      @JsonApiAttribute @NotBlank String title,
+      @JsonApiRelationship @Nullable ResourceIdentifier author) {
+    private static final AtomicInteger constructions = new AtomicInteger();
+
+    Draft {
+      constructions.incrementAndGet();
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  record MissingIdentityMapping(@JsonApiAttribute String title) {}
+
+  @RestController
+  @JsonApiEndpoint(allowClientGeneratedIds = false)
+  static class DraftController {
+    private @Nullable Draft lastDraft;
+
+    @PostMapping("/drafts")
+    ResponseEntity<Void> create(@Valid @RequestBody Draft draft) {
+      lastDraft = draft;
+      return ResponseEntity.status(201).build();
+    }
+
+    @PostMapping("/identified-drafts")
+    @JsonApiEndpoint
+    Article identified(@RequestBody Article article) {
+      return article;
+    }
+
+    @PostMapping("/unmapped-identity")
+    void unmapped(@RequestBody MissingIdentityMapping input) {
+      fail("Invalid mapping reached handler: " + input);
+    }
   }
 
   @RestController

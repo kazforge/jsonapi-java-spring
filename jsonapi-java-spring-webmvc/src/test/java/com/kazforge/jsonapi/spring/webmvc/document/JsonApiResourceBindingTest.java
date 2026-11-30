@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.kazforge.jsonapi.api.CreateIdPolicy;
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.api.JsonApiDocuments;
 import com.kazforge.jsonapi.api.JsonApiPatches;
@@ -40,6 +41,7 @@ import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextIntercept
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
@@ -61,6 +63,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.mock.http.MockHttpInputMessage;
+import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
@@ -74,7 +79,10 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
+import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.config.annotation.EnableWebMvc;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -204,6 +212,72 @@ class JsonApiResourceBindingTest {
     ParameterizedType delegated = assertInstanceOf(ParameterizedType.class, runtime.readType);
     assertEquals(GenericDto.class, delegated.getRawType());
     assertArrayEquals(new Type[] {String.class}, delegated.getActualTypeArguments());
+  }
+
+  @Test
+  void rejectingCreatePassesTheResolvedGenericTypeAndPolicyOnce() throws Exception {
+    mvc.perform(post("/generic-drafts").contentType(JSON_API).content("generic-body"))
+        .andExpect(status().isOk());
+    assertEquals(List.of(Type.class), runtime.rejectTargets);
+    ParameterizedType delegated = assertInstanceOf(ParameterizedType.class, runtime.readType);
+    assertEquals(GenericDto.class, delegated.getRawType());
+    assertArrayEquals(new Type[] {String.class}, delegated.getActualTypeArguments());
+    assertEquals(1, runtime.reads);
+  }
+
+  @Test
+  void legacyRuntimeRejectsWithoutCallingItsExistingCreateOperation() throws Exception {
+    runtime.unsupportedIdPolicy = true;
+    mvc.perform(post("/drafts").contentType(JSON_API).content("private input"))
+        .andExpect(status().isInternalServerError());
+    assertEquals("RESOURCE_BINDING_FAILED", errorCode(runtime.error));
+    assertEquals(List.of(Class.class), runtime.rejectTargets);
+    assertEquals(1, runtime.reads);
+    assertNull(Controller.lastCreated);
+
+    mvc.perform(post("/resources").contentType(JSON_API).content("allowed"))
+        .andExpect(status().isOk());
+    assertEquals(2, runtime.reads);
+    assertEquals(List.of(Class.class), runtime.rejectTargets);
+    assertEquals(new Dto("allowed"), Controller.lastCreated);
+  }
+
+  @Test
+  void onlyRejectingCreatesTranslateTheTypedRuntimeDiagnostic() throws Exception {
+    runtime.mappingDiagnostic = MappingDiagnostic.CLIENT_GENERATED_ID_NOT_ALLOWED;
+    mvc.perform(post("/drafts").contentType(JSON_API).content("private input"))
+        .andExpect(status().isForbidden());
+    var error = Objects.requireNonNull(runtime.error.errors()).getFirst();
+    assertEquals("CLIENT_GENERATED_ID_NOT_ALLOWED", error.code());
+    assertEquals("/data/id", Objects.requireNonNull(error.source()).pointer());
+    assertEquals("Client-generated IDs are not allowed", error.title());
+    assertNull(error.detail());
+    mvc.perform(post("/resources").contentType(JSON_API).content("private input"))
+        .andExpect(status().isInternalServerError());
+    assertEquals("RESOURCE_BINDING_FAILED", errorCode(runtime.error));
+    assertNull(Controller.lastCreated);
+  }
+
+  @Test
+  void directReadWithoutMatchedHandlerKeepsOriginalCreateOperation() throws Exception {
+    var request = new MockHttpServletRequest("POST", "/drafts");
+    new JsonApiRequestContextInterceptor()
+        .preHandle(
+            request,
+            new MockHttpServletResponse(),
+            new HandlerMethod(context.getBean(Controller.class), "draft", Dto.class));
+    var previous = RequestContextHolder.getRequestAttributes();
+    RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
+    try {
+      var converter = new JsonApiResourceHttpMessageConverter(runtime.runtime);
+      assertEquals(
+          new Dto("input"),
+          converter.read(
+              Dto.class, new MockHttpInputMessage("input".getBytes(StandardCharsets.UTF_8))));
+      assertTrue(runtime.rejectTargets.isEmpty());
+    } finally {
+      RequestContextHolder.setRequestAttributes(previous);
+    }
   }
 
   @Test
@@ -693,6 +767,13 @@ class JsonApiResourceBindingTest {
       return dto;
     }
 
+    @PostMapping("/drafts")
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
+    public Dto draft(@RequestBody Dto dto) {
+      lastCreated = dto;
+      return dto;
+    }
+
     @PostMapping("/invalid")
     Dto invalid(@RequestBody @Validated Dto dto) {
       invalidCalls++;
@@ -890,6 +971,12 @@ class JsonApiResourceBindingTest {
       return value;
     }
 
+    @PostMapping("/generic-drafts")
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
+    GenericDto<T> draft(@RequestBody GenericDto<T> value) {
+      return value;
+    }
+
     @PatchMapping("/generic")
     GenericDto<T> update(@RequestBody GenericDto<T> value) {
       return value;
@@ -1018,10 +1105,12 @@ class JsonApiResourceBindingTest {
     final List<ResourceWriteOptions> options = new ArrayList<>();
     final List<Type> nullableTypes = new ArrayList<>();
     final List<String> patchOperations = new ArrayList<>();
+    final List<Class<?>> rejectTargets = new ArrayList<>();
     int reads;
     boolean failRead;
     boolean failWrite;
     boolean unsupportedSources;
+    boolean unsupportedIdPolicy;
     boolean unsupportedNullable;
     @Nullable MappingDiagnostic mappingDiagnostic;
     @Nullable MappingDiagnostic writeDiagnostic;
@@ -1047,6 +1136,13 @@ class JsonApiResourceBindingTest {
                       switch (method.getName()) {
                         case "readCreateWithSources" -> {
                           reads++;
+                          if (method.getParameterCount() == 3) {
+                            assertEquals(CreateIdPolicy.REJECT, args[2]);
+                            rejectTargets.add(method.getParameterTypes()[1]);
+                            if (unsupportedIdPolicy) {
+                              yield InvocationHandler.invokeDefault(proxy, method, args);
+                            }
+                          }
                           if (unsupportedSources) {
                             throw new UnsupportedOperationException(
                                 "Unsupported source-aware read");

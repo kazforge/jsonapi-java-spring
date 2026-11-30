@@ -6,6 +6,7 @@ import com.kazforge.jsonapi.core.model.ErrorSource;
 import com.kazforge.jsonapi.core.validation.ValidationRuleCode;
 import com.kazforge.jsonapi.diagnostic.JsonApiDocumentReadException;
 import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
+import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
 import com.kazforge.jsonapi.query.JsonApiQueryException;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
@@ -32,6 +33,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.method.annotation.MethodArgumentConversionNotSupportedException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 
@@ -124,6 +126,15 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
       case HttpMediaTypeNotSupportedException media ->
           mediaFailure(
               ProtocolError.UNSUPPORTED_MEDIA_TYPE, HttpHeaders.CONTENT_TYPE, media.getHeaders());
+      case ResponseStatusException declared
+          when HttpStatus.FORBIDDEN.equals(declared.getStatusCode())
+              && declared.getCause() instanceof JsonApiMappingException mapping
+              && mapping.diagnostic() == MappingDiagnostic.CLIENT_GENERATED_ID_NOT_ALLOWED ->
+          diagnosticFailure(
+              HttpStatus.FORBIDDEN,
+              mapping.diagnostic(),
+              "Client-generated IDs are not allowed",
+              ErrorSource.builder().pointer("/data/id").build());
       case ErrorResponse declared -> statusFailure(declared.getStatusCode(), declared.getHeaders());
       default -> annotatedFailure(exception);
     };
@@ -131,7 +142,8 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
 
   private static ProtocolFailure queryFailure(JsonApiQueryException query) {
     String parameter = query.parameterName();
-    return badRequest(
+    return diagnosticFailure(
+        HttpStatus.BAD_REQUEST,
         query.diagnostic(),
         "Invalid query parameter",
         parameter == null ? null : ErrorSource.ofParameter(parameter));
@@ -148,21 +160,25 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
               .title("Resource identity conflicts with endpoint")
               .build());
     }
-    return badRequest(read.category(), "Invalid JSON:API document", null);
+    return diagnosticFailure(
+        HttpStatus.BAD_REQUEST, read.category(), "Invalid JSON:API document", null);
   }
 
   private static ProtocolFailure unreadableFailure(HttpMessageNotReadableException read) {
     return switch (read.getCause()) {
       case JsonApiDocumentReadException documentRead -> documentFailure(documentRead);
       case JsonApiMappingException mapping ->
-          badRequest(mapping.diagnostic(), ProtocolError.INVALID_REQUEST_DOCUMENT.title(), null);
+          diagnosticFailure(
+              HttpStatus.BAD_REQUEST,
+              mapping.diagnostic(),
+              ProtocolError.INVALID_REQUEST_DOCUMENT.title(),
+              null);
       case null, default -> failure(ProtocolError.INVALID_REQUEST_DOCUMENT);
     };
   }
 
-  private static ProtocolFailure badRequest(
-      Enum<?> diagnostic, String title, @Nullable ErrorSource source) {
-    HttpStatus status = HttpStatus.BAD_REQUEST;
+  private static ProtocolFailure diagnosticFailure(
+      HttpStatus status, Enum<?> diagnostic, String title, @Nullable ErrorSource source) {
     ErrorObject error =
         ErrorObject.builder()
             .status(Integer.toString(status.value()))

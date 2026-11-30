@@ -1,5 +1,6 @@
 package com.kazforge.jsonapi.spring.webmvc.document;
 
+import com.kazforge.jsonapi.api.CreateIdPolicy;
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.api.ResourceWriteOptions;
 import com.kazforge.jsonapi.core.aggregate.ValidationContext;
@@ -17,10 +18,12 @@ import com.kazforge.jsonapi.mapping.BoundResource;
 import com.kazforge.jsonapi.patch.PatchCommand;
 import com.kazforge.jsonapi.query.JsonApiQueryException;
 import com.kazforge.jsonapi.query.QueryDiagnostic;
+import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyBinding;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
+import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -43,6 +46,7 @@ import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpInputMessage;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpOutputMessage;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.GenericHttpMessageConverter;
@@ -52,6 +56,7 @@ import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerMapping;
 
 /**
@@ -149,6 +154,7 @@ public final class JsonApiResourceHttpMessageConverter
     HttpServletRequest request = currentServletRequest();
     JsonApiRequestContext context = null;
     boolean patch = false;
+    boolean rejectClientIds = false;
     try {
       if (request != null) {
         context = JsonApiRequestContext.find(request);
@@ -157,13 +163,18 @@ public final class JsonApiResourceHttpMessageConverter
           patch = true;
           return readPatch(type, contextClass, inputMessage, request, context);
         }
+        rejectClientIds = rejectsClientIds(request, context);
       }
       return JsonApiBodyBinding.remember(
-          request, context, readCreate(type, contextClass, inputMessage));
+          request, context, readCreate(type, contextClass, inputMessage, rejectClientIds));
     } catch (JsonApiDocumentReadException failure) {
       throw new HttpMessageNotReadableException(
           "Invalid JSON:API resource document", failure, inputMessage);
     } catch (JsonApiMappingException failure) {
+      if (rejectClientIds
+          && failure.diagnostic() == MappingDiagnostic.CLIENT_GENERATED_ID_NOT_ALLOWED) {
+        throw new ResponseStatusException(HttpStatus.FORBIDDEN, null, failure);
+      }
       if (isClientInputDiagnostic(failure.diagnostic())
           || (patch && failure.diagnostic() == MappingDiagnostic.UNKNOWN_PATCH_MEMBER)) {
         throw new HttpMessageNotReadableException(
@@ -179,8 +190,24 @@ public final class JsonApiResourceHttpMessageConverter
     }
   }
 
+  private static boolean rejectsClientIds(
+      HttpServletRequest request, @Nullable JsonApiRequestContext context) {
+    if (context == null
+        || !HttpMethod.POST.equals(context.method())
+        || context.primaryDataContext() != PrimaryDataContext.RESOURCE) {
+      return false;
+    }
+    JsonApiEndpoint endpoint =
+        JsonApiHandlers.findEndpoint(
+            request.getAttribute(HandlerMapping.BEST_MATCHING_HANDLER_ATTRIBUTE));
+    return endpoint != null && !endpoint.allowClientGeneratedIds();
+  }
+
   private BoundResource<?> readCreate(
-      @Nullable Type type, @Nullable Class<?> contextClass, HttpInputMessage inputMessage)
+      @Nullable Type type,
+      @Nullable Class<?> contextClass,
+      HttpInputMessage inputMessage,
+      boolean rejectClientIds)
       throws IOException {
     Type targetType = resolveTargetType(type, contextClass);
     if (targetType != null && isBulkType(targetType)) {
@@ -195,6 +222,11 @@ public final class JsonApiResourceHttpMessageConverter
           "Unsupported JSON:API resource request target", inputMessage);
     }
     InputStream body = inputMessage.getBody();
+    if (rejectClientIds) {
+      return targetType instanceof Class<?> clazz
+          ? runtime.resources().readCreateWithSources(body, clazz, CreateIdPolicy.REJECT)
+          : runtime.resources().readCreateWithSources(body, targetType, CreateIdPolicy.REJECT);
+    }
     return targetType instanceof Class<?> clazz
         ? runtime.resources().readCreateWithSources(body, clazz)
         : runtime.resources().readCreateWithSources(body, targetType);

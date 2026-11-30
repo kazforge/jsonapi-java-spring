@@ -32,11 +32,11 @@ Dependencies resolve from Maven Central; the Plugin Portal also supplies build t
 Spring integration's core dependency boundary is released public neutral APIs, not
 core source or internal packages.
 
-The WebMVC module exposes `jsonapi-java-api:0.6.0`, `jsonapi-java-query:0.6.0`, Spring WebMVC,
-the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.6.0 is the supported Core baseline.
+The WebMVC module exposes `jsonapi-java-api:0.7.0`, `jsonapi-java-query:0.7.0`, Spring WebMVC,
+the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.7.0 is the supported Core baseline.
 The adapter's production and test dependencies contain no Jackson runtime. A Jakarta Validation
 provider is used in tests and in the separate non-published consumer example, never in the adapter
-runtime. The example uses `jsonapi-java-jackson3:0.6.0` from Maven Central and supplies the neutral
+runtime. The example uses `jsonapi-java-jackson3:0.7.0` from Maven Central and supplies the neutral
 `JsonApi` runtime and the validator. No source substitution or local Core build is used.
 
 ## Request boundary
@@ -65,7 +65,9 @@ URLs select `RELATIONSHIP`. Relationship POST/PATCH/DELETE must not be treated a
 create/update/delete solely from the verb.
 
 For a `RESOURCE` endpoint, POST request bodies bind once through the supplied runtime's
-`resources().readCreateWithSources`. DTO responses use `writeOne`; typed collections use `writeMany`,
+`resources().readCreateWithSources`. Only a matched endpoint with `allowClientGeneratedIds = false`
+selects the `CreateIdPolicy.REJECT` overload. Core checks the validated primary resource before DTO
+binding; Spring transports the rejection as HTTP 403. DTO responses use `writeOne`; typed collections use `writeMany`,
 with the current request's representation selection passed per operation. `JsonApiResponse<T>` adds
 optional top-level meta, links, or an explicit JSON:API object without replacing the application
 value. `JsonApiNullableResponse<T>` distinguishes an explicitly optional single resource from a

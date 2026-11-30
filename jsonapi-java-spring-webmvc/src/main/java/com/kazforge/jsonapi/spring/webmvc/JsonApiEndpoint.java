@@ -30,4 +30,11 @@ public @interface JsonApiEndpoint {
    * controller metadata, including this member's default.
    */
   PrimaryDataContext primaryDataContext() default PrimaryDataContext.RESOURCE;
+
+  /**
+   * Whether a resource POST accepts a supplied primary {@code data.id}. Set to {@code false} to
+   * reject it with HTTP 403 before DTO binding. Local IDs and relationship identifiers are
+   * unaffected. A method annotation replaces controller metadata, including this default.
+   */
+  boolean allowClientGeneratedIds() default true;
 }

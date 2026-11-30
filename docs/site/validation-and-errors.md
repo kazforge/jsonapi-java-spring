@@ -107,14 +107,15 @@ to their `@BindParam` keys.
 
 | HTTP status | Failure condition | Error `code` | `source` member |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/0.6.0/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
-| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/0.6.0/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
-| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/0.6.0/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
+| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/0.7.0/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
+| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/0.7.0/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
+| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/0.7.0/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
 | `400 Bad Request` | Undeclared opaque query parameter on `@JsonApiQueryParams` | `UNSUPPORTED_QUERY_PARAMETER` | `source.parameter` |
 | `400 Bad Request` | `@JsonApiQueryParams` conversion failure or `@Valid` violation | `INVALID_QUERY_PARAMETER` | `source.parameter` when supplied |
 | `400 Bad Request` | `@Valid @RequestBody` create or typed PATCH violation | `INVALID_FIELD` or `INVALID_RESOURCE` | `source.pointer` when proven |
 | `400 Bad Request` | Other validation failure on an opted-in handler | `INVALID_REQUEST` | Omitted |
 | `400 Bad Request` | Invalid MVC argument, such as a malformed UUID path variable | `INVALID_ARGUMENT` | Omitted |
+| `403 Forbidden` | Resource POST rejects a supplied primary ID | `CLIENT_GENERATED_ID_NOT_ALLOWED` | `source.pointer: "/data/id"` |
 | `406 Not Acceptable` | `Accept` header cannot be satisfied by bare `application/vnd.api+json` | `NOT_ACCEPTABLE` | `source.header: "Accept"` |
 | `409 Conflict` | Resource `PATCH` body `type` or `id` conflicts with endpoint route identity | `ENDPOINT_IDENTITY_MISMATCH` | Omitted |
 | `415 Unsupported Media Type` | Request body does not use valid `application/vnd.api+json` | `UNSUPPORTED_MEDIA_TYPE` | `source.header: "Content-Type"` |
@@ -134,7 +135,7 @@ and details.
 
 Application exception handlers take precedence. With `spring.mvc.problemdetails.enabled=true`,
 Spring Boot's Problem Details advice can also handle exceptions first and return
-`application/problem+json`.
+`application/problem+json`. A rejected client-generated ID retains HTTP 403 in that representation.
 
 Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
 messages or source pointers.
@@ -168,8 +169,6 @@ public class ArticleErrorAdvice {
 ```
 
 Here `ArticleNotFoundException` is an illustrative application exception thrown by `ArticleService`.
-Use the same pattern for other application errors, such as rejecting unsupported client-generated
-IDs with `403 Forbidden` and `source.pointer: "/data/id"`.
 
 - Use `JsonApiErrorResponse.of(error)` or `JsonApiErrorResponse.of(List.of(...))`, and chain
   `.withMeta(...)`, `.withLinks(...)`, or `.withJsonApi(...)` when top-level document envelope
