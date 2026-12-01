@@ -239,11 +239,11 @@ version semantics, signed publication and the explicit no-BOM decision.
 The supported Spring line is 7.0, with a 7.0.9 minimum, Java 21 and Servlet 6.1.
 Production compilation and the published WebMVC API dependency use this same minimum.
 Applications should use the latest patched 7.0.x release; the supported minimum is not a
-promise of ongoing security fixes. Standard tests select minimum or current stable 7.0
-with `springTestVersion`; both run in the CI matrix.
-Only the current test target advances with newer supported patches; it does not raise the
-published dependency baseline. Spring 6.2 and Spring 7.1 milestones are not supported targets.
+promise of ongoing security fixes.
 
-The standalone consumer example separately uses the catalog's current Spring patch.
-CI's minimum leg runs the full build. Its current leg tests the adapter on the current
-Framework patch and the Boot example on the current supported Boot patch.
+CI's minimum leg runs the full build. With `springTestVersion=current`, the current
+leg tests the adapter on `spring-current` and the Boot example on `boot-current` from
+the [version catalog](../gradle/libs.versions.toml). The standalone consumer example
+always uses `spring-current`. Renovate can advance these targets to stable patch and
+minor releases within Spring Framework 7 and Spring Boot 4. Testing newer releases
+does not extend the published support guarantees above.

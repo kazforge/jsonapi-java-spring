@@ -13,9 +13,9 @@ jsonapi = "0.7.0"
 # Consumer compatibility floor; changes require a maintainer decision.
 spring-minimum = "7.0.9"
 # Test-only forward compatibility target.
-spring-current = "7.0.11"
+spring-current = "7.1.0"
 boot-minimum = "4.1.2"
-boot-current = "4.1.3"
+boot-current = "4.2.0"
 
 [libraries]
 spotless-plugin = { module = "com.diffplug.spotless:com.diffplug.spotless.gradle.plugin", version.ref = "spotless" }

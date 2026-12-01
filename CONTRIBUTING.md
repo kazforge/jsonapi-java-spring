@@ -51,15 +51,18 @@ to resolve build tooling. Publication/signing is opt-in through
 `jsonapi-java-spring-publish`; never apply it to application examples. See
 [release lifecycle](docs/release.md) for the release flow and recovery notes.
 
-WebMVC production compilation, published API dependency and default tests use Spring 7.0.9. Run
-`./gradlew clean build -PspringTestVersion=current` to select the catalog's current stable
-7.0 patch for tests only. The default is `minimum`; other values are rejected. Both paths
-run in the CI matrix; only minimum runs Sonar. Production dependencies remain at the floor.
-Minimum version changes require a maintainer decision; current-test patches may be automated.
+The published minimums are Spring Framework 7.0.9 for WebMVC and Spring Boot 4.1.2
+for the starter. Run `./gradlew clean build -PspringTestVersion=current` to test the adapter
+and Boot example against `spring-current` and `boot-current` in the
+[version catalog](gradle/libs.versions.toml). The default is `minimum`; other values are
+rejected. Both paths run in the CI matrix; only minimum runs Sonar.
+Renovate can advance the test targets to stable patch and minor releases within Spring
+Framework 7 and Spring Boot 4. These tests do not change published support guarantees;
+changing a minimum requires a maintainer decision.
 
 The non-published `examples/jackson3-webmvc` module reuses library quality conventions,
 including the unchanged coverage thresholds, but supplies application-owned Jackson 3
-wiring. It always uses the current Spring BOM, independently of `springTestVersion`.
+wiring. It always uses `spring-current`, independently of `springTestVersion`.
 CI's minimum leg runs the full root build (including this consumer); its current leg
 runs `:jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build -PspringTestVersion=current`.
 The Boot example exercises the minimum/current Boot BOMs; run it with `:examples:boot-webmvc:run`.
