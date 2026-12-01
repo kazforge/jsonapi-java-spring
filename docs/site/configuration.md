@@ -33,7 +33,7 @@ custom serializers/deserializers, and modules configured on Boot's
 Declare an explicit `@Bean JsonApi` when you need Core runtime settings beyond
 `RepresentationPolicy`—such as a custom `IdentifierConverter`, `RelationshipLinkageMapper`,
 `ResourceDecoratorRegistry`, or a default `jsonApiVersion("1.1")` on resource writes (see Core's
-[Configuration guide](https://jsonapi.kazforge.com/core/0.7.0/configuration/)):
+[Configuration guide](https://jsonapi.kazforge.com/core/0.8.0/configuration/)):
 
 ```java
 import com.kazforge.jsonapi.api.JsonApi;
@@ -197,5 +197,5 @@ resources. It is not needed for ordinary nullable resource responses.
 Boot supplies the writer bean. In standalone WebMVC, expose `new JsonApiDocumentResponseWriter(runtime)`
 as a bean. The writer sets `Content-Type: application/vnd.api+json` and `Vary: Accept` and returns
 a safe `500` if serialization fails. See Core's
-[Relationships and documents guide](https://jsonapi.kazforge.com/core/0.7.0/relationships-and-documents/#preserve-document-state)
+[Relationships and documents guide](https://jsonapi.kazforge.com/core/0.8.0/relationships-and-documents/#preserve-document-state)
 for document shapes and low-level authoring.

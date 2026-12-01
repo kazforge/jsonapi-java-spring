@@ -32,11 +32,11 @@ Dependencies resolve from Maven Central; the Plugin Portal also supplies build t
 Spring integration's core dependency boundary is released public neutral APIs, not
 core source or internal packages.
 
-The WebMVC module exposes `jsonapi-java-api:0.7.0`, `jsonapi-java-query:0.7.0`, Spring WebMVC,
-the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.7.0 is the supported Core baseline.
+The WebMVC module exposes `jsonapi-java-api:0.8.0`, `jsonapi-java-query:0.8.0`, Spring WebMVC,
+the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.8.0 is the supported Core baseline.
 The adapter's production and test dependencies contain no Jackson runtime. A Jakarta Validation
 provider is used in tests and in the separate non-published consumer example, never in the adapter
-runtime. The example uses `jsonapi-java-jackson3:0.7.0` from Maven Central and supplies the neutral
+runtime. The example uses `jsonapi-java-jackson3:0.8.0` from Maven Central and supplies the neutral
 `JsonApi` runtime and the validator. No source substitution or local Core build is used.
 
 ## Request boundary
