@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.9.0...v0.10.0) (2026-12-01)
+
+
+### Features
+
+* **webmvc:** let create endpoints reject client-generated IDs ([56d66e6](https://github.com/kazforge/jsonapi-java-spring/commit/56d66e6954166c6d2f3d9cee9e85893e0674e989))
+
+
+### Bug Fixes
+
+* **webmvc:** support identifier-free create DTOs ([e61b2aa](https://github.com/kazforge/jsonapi-java-spring/commit/e61b2aa86ab311149ee27eabd4ef00c75be009b3))
+
 ## [0.9.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.8.0...v0.9.0) (2026-11-29)
 
 
