@@ -27,13 +27,21 @@
     {
       "matchManagers": ["gradle"],
       "matchPackageNames": ["org.springframework:spring-framework-bom"],
-      "allowedVersions": "/^7\\.0\\.\\d+$/"
+      "allowedVersions": "/^7\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "The same Boot BOM defines both the published floor and the tested patch; update these deliberately.",
+      "description": "Protect the published Boot BOM floor.",
       "matchManagers": ["gradle"],
       "matchPackageNames": ["org.springframework.boot:spring-boot-dependencies"],
       "enabled": false
+    },
+    {
+      "description": "Allow updates to the Boot compatibility test target.",
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["org.springframework.boot:spring-boot-dependencies"],
+      "matchJsonata": ["sharedVariableName = 'boot.current'"],
+      "enabled": true,
+      "allowedVersions": "/^4\\.\\d+\\.\\d+$/"
     }
   ],
   "vulnerabilityAlerts": {"semanticCommitType": "fix"}

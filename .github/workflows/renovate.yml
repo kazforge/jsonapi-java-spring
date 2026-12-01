@@ -42,6 +42,8 @@ jobs:
         env:
           RENOVATE_REPOSITORIES: ${{ github.repository }}
           RENOVATE_ALLOWED_UNSAFE_EXECUTIONS: gradleWrapper
+          # Include the current compatibility targets when refreshing Gradle verification metadata.
+          RENOVATE_CUSTOM_ENV_VARIABLES: '{"ORG_GRADLE_PROJECT_springTestVersion":"current"}'
           RENOVATE_BRANCH_PREFIX: renovate-actions/
           # Disable fallback adoption of Mend's renovate/ branches during overlap.
           RENOVATE_BRANCH_PREFIX_OLD: renovate-actions/
