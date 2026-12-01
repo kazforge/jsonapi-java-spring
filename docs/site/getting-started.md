@@ -68,8 +68,8 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    Also add `com.kazforge:jsonapi-java-jackson3:0.7.0` for the
-    [Core runtime](https://jsonapi.kazforge.com/core/0.7.0/getting-started/) used below, and
+    Also add `com.kazforge:jsonapi-java-jackson3:0.8.0` for the
+    [Core runtime](https://jsonapi.kazforge.com/core/0.8.0/getting-started/) used below, and
     a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
     default message interpolator needs a Jakarta EL implementation. If your servlet container does
     not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
@@ -182,14 +182,13 @@ public record Article(
 
 @JsonApiResource(type = "articles")
 public record ArticleCreateRequest(
-    @JsonApiId @Nullable String id,
     @JsonApiAttribute @NotBlank String title,
     @JsonApiRelationship @Nullable ResourceIdentifier author) {}
 ```
 
-The service assigns the ID and resolves the author before returning the resource. Core's Jackson
-runtime requires a mapped `@JsonApiId` or `@JsonApiLocalId` property, even when the request sends
-neither identifier. See the [Core resources guide](https://jsonapi.kazforge.com/core/0.7.0/resources/).
+The create DTO needs no `@JsonApiId` or `@JsonApiLocalId`. The service assigns the ID and resolves
+the author before returning the resource. See the
+[Core resources guide](https://jsonapi.kazforge.com/core/0.8.0/resources/).
 
 ## 3. Implement a first JSON:API controller {#implement-a-first-controller}
 
@@ -235,8 +234,9 @@ public class ArticleController {
 Throughout this guide, `ArticleService` (`articleService`) is illustrative application code that
 owns ID allocation, authorization, and persistence. On this resource POST,
 `allowClientGeneratedIds = false` rejects a valid primary `data.id` with `403 Forbidden` before DTO
-construction or Bean Validation. Document shape and resource type are checked first. A `lid` or a related resource's
-`id` is still allowed. See the [error response](validation-and-errors.md#default-protocol-error-reference).
+construction or Bean Validation. Document shape and resource type are checked first. A related
+resource's `id` is still allowed, and a valid `lid` is accepted but stays unbound when the DTO has
+no local ID property. See the [error response](validation-and-errors.md#default-protocol-error-reference).
 
 Client-generated IDs are allowed by default. A method-level `@JsonApiEndpoint` replaces the
 controller annotation in full, so a bare method annotation restores that default. The policy has

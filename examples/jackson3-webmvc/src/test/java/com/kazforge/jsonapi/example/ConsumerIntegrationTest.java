@@ -167,18 +167,37 @@ class ConsumerIntegrationTest {
   }
 
   @Test
-  void invalidMappingIsNotReportedAsAClientIdRejection() throws Exception {
+  void createsWithAnIdentifierFreeDto() throws Exception {
+    mvc.perform(
+            post("/server-identified-drafts")
+                .contentType(JSON_API)
+                .content(
+                    """
+                    {"data":{"type":"articles","attributes":{"title":"First draft"}}}
+                    """))
+        .andExpect(status().isCreated());
+    assertEquals(
+        new DraftCreateRequest("First draft"),
+        context.getBean(DraftController.class).lastDraftCreateRequest);
+  }
+
+  @Test
+  void rejectsPrimaryIdForAnIdentifierFreeDtoWithoutInvokingHandler() throws Exception {
     var result =
         mvc.perform(
-                post("/unmapped-identity")
+                post("/server-identified-drafts")
                     .contentType(JSON_API)
                     .content(
                         """
-                        {"data":{"type":"articles","id":"7"}}
+                        {"data":{"type":"articles","id":"7","attributes":{"title":"First draft"}}}
                         """))
-            .andExpect(status().isInternalServerError())
+            .andExpect(status().isForbidden())
+            .andExpect(content().contentType(JSON_API))
             .andReturn();
-    assertEquals("RESOURCE_BINDING_FAILED", body(result).at("/errors/0/code").asString());
+    var error = body(result).at("/errors/0");
+    assertEquals("CLIENT_GENERATED_ID_NOT_ALLOWED", error.path("code").asString());
+    assertEquals("/data/id", error.at("/source/pointer").asString());
+    assertNull(context.getBean(DraftController.class).lastDraftCreateRequest);
   }
 
   @Test
@@ -427,12 +446,13 @@ class ConsumerIntegrationTest {
   }
 
   @JsonApiResource(type = "articles")
-  record MissingIdentityMapping(@JsonApiAttribute String title) {}
+  record DraftCreateRequest(@JsonApiAttribute String title) {}
 
   @RestController
   @JsonApiEndpoint(allowClientGeneratedIds = false)
   static class DraftController {
     private @Nullable Draft lastDraft;
+    private @Nullable DraftCreateRequest lastDraftCreateRequest;
 
     @PostMapping("/drafts")
     ResponseEntity<Void> create(@Valid @RequestBody Draft draft) {
@@ -446,9 +466,10 @@ class ConsumerIntegrationTest {
       return article;
     }
 
-    @PostMapping("/unmapped-identity")
-    void unmapped(@RequestBody MissingIdentityMapping input) {
-      fail("Invalid mapping reached handler: " + input);
+    @PostMapping("/server-identified-drafts")
+    ResponseEntity<Void> createWithServerAssignedId(@RequestBody DraftCreateRequest input) {
+      lastDraftCreateRequest = input;
+      return ResponseEntity.status(201).build();
     }
   }
 
