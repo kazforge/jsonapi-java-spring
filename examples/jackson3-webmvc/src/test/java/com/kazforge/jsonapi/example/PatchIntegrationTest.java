@@ -29,7 +29,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
-import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -50,7 +49,6 @@ import org.springframework.web.context.support.AnnotationConfigWebApplicationCon
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-@NullMarked
 class PatchIntegrationTest {
   private static final String JSON_API = "application/vnd.api+json";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
