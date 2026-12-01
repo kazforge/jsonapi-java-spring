@@ -11,7 +11,6 @@ import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextIntercept
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.jspecify.annotations.NullMarked;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +30,6 @@ import org.springframework.web.servlet.HandlerMapping;
 /**
  * Declaration checks must fail before consulting the application's identity callback or runtime.
  */
-@NullMarked
 class JsonApiPatchTargetTest {
   private final JsonApi unusedRuntime =
       new JsonApi() {
