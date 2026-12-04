@@ -86,7 +86,23 @@ its dedicated response contracts; see [Relationship linkage](relationships.md).
 !!! note "Reading relationship linkage on `POST` create requests"
     The `ArticleCreateRequest` from [Getting started](getting-started.md#define-the-resource-dtos)
     binds author linkage as a `ResourceIdentifier`, not a loaded `Person`.
-    See the [Core Resources guide](https://jsonapi.kazforge.com/core/0.8.0/resources/#write-relationships-read-linkage).
+    See the [Core Resources guide](https://jsonapi.kazforge.com/core/0.9.0/resources/#write-relationships-read-linkage).
+
+## Typed relationships in resource DTOs {#typed-relationships}
+
+Declare `@JsonApiRelationship ResourceReference.ById<Person, UUID>` on a create DTO to receive
+the related person's persistent ID as a `UUID`. On a PATCH DTO, wrap the reference in
+`PatchPresence<ResourceReference.ById<Person, UUID>>` to distinguish omission, clearing, and
+replacement. The base `ResourceReference<Person, UUID>` also binds to `ById`. Binding never
+loads a resource or hydrates it from `included`.
+
+On responses, use `ResourceReference.ofId(id)` for linkage or `ResourceReference.ofResource(person)`
+when the resource is already available. Both write linkage, but a selected `include` requires the
+materialized form; an identity-only value yields `500 RESPONSE_SERIALIZATION_FAILED`.
+
+Typed references require persistent IDs and reject `lid`. Use `RelationshipLinkage` to retain
+identifier `meta`. See [Core's typed resource reference guide](https://jsonapi.kazforge.com/core/0.9.0/resources/#typed-resource-references).
+Standalone [relationship-linkage endpoints](relationships.md) still use raw identifiers.
 
 ## Top-level metadata and links (`JsonApiResponse<T>`) {#top-level-metadata-and-links}
 
@@ -152,7 +168,7 @@ Each `PatchPresence<T>` component binds to one of three states:
 | Explicit JSON `null` | `PatchPresence.Present` with `value() == null` | Clear the value (or reject if required, such as `@NotBlank` on `title`) |
 | Supplied JSON value | `PatchPresence.Present` with converted `value()` | Replace with the supplied value |
 
-See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.8.0/patches/) for nested structured
+See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.9.0/patches/) for nested structured
 attributes, container replacement rules, and to-many relationship linkage updates.
 
 ## Declare trusted route identity (`@JsonApiPatchTarget`) {#declare-trusted-route-identity}
@@ -267,7 +283,7 @@ public ResponseEntity<Void> updateWithCommand(@RequestBody PatchCommand<Article>
 
 The resource type argument (`Article`) must be a single concrete `@JsonApiResource` class; raw
 `PatchCommand`, wildcards, unresolved type variables, and collection targets fail as configuration
-errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.8.0/patches/#low-level-commands)
+errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/0.9.0/patches/#low-level-commands)
 for inspecting `PatchChange` entries.
 
 **Next:** [Bind query parameters and include related resources](queries-and-representation.md).

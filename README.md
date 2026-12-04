@@ -1,7 +1,7 @@
 # jsonapi-java-spring
 
-The Spring MVC companion to [jsonapi-java](https://github.com/kazforge/jsonapi-java) publishes
-two artifacts on Maven Central, both targeting Core **0.8.0**:
+The Spring MVC companion to [jsonapi-java](https://github.com/kazforge/jsonapi-java) targets Core
+**0.9.0** and publishes two artifacts on Maven Central:
 
 - **`jsonapi-java-spring-boot-starter`** — Recommended for Spring Boot **4.1.x** (minimum **4.1.2**)
   servlet MVC applications. Configures the adapter, Jackson 3 runtime, and PATCH validation.
@@ -23,7 +23,7 @@ See [repository architecture and decisions](docs/README.md) and
 [release readiness](docs/release.md).
 
 Two non-published consumer examples exercise real-runtime HTTP integration against published Core
-0.8.0:
+0.9.0:
 
 - [`examples/boot-webmvc`](examples/boot-webmvc) — Runnable Spring Boot application and embedded
   HTTP integration tests using `jsonapi-java-spring-boot-starter`.

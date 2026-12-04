@@ -1,7 +1,7 @@
 # Jackson 3 WebMVC consumer
 
 A non-published, stateless Spring Framework application configuration using the local
-WebMVC adapter and Maven Central's `com.kazforge:jsonapi-java-jackson3:0.8.0`.
+WebMVC adapter and Maven Central's `com.kazforge:jsonapi-java-jackson3:0.9.0`.
 It uses Java 21, the `spring-current` test target in the
 [version catalog](../../gradle/libs.versions.toml), and the runtime's published
 Jackson 3.1.7 dependency baseline. No Boot or servlet container is required to run the tests.

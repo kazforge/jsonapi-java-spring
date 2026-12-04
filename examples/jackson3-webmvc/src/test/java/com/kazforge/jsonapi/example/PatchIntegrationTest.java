@@ -11,6 +11,9 @@ import com.kazforge.jsonapi.annotation.JsonApiId;
 import com.kazforge.jsonapi.annotation.JsonApiRelationship;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
+import com.kazforge.jsonapi.mapping.RelationshipLinkage;
+import com.kazforge.jsonapi.mapping.ResourceReference;
+import com.kazforge.jsonapi.mapping.ResourceReference.ById;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import jakarta.validation.Constraint;
@@ -25,8 +28,10 @@ import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.jspecify.annotations.Nullable;
@@ -36,14 +41,17 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import tools.jackson.databind.JsonNode;
@@ -52,7 +60,10 @@ import tools.jackson.databind.json.JsonMapper;
 class PatchIntegrationTest {
   private static final String JSON_API = "application/vnd.api+json";
   private static final JsonMapper MAPPER = JsonMapper.builder().build();
+  private static final UUID PERSON_ID = UUID.fromString("62ac9888-74c3-4789-a1bf-27589c64bc7a");
+  private static final UUID RESERVED_ID = new UUID(0, 0);
   private AnnotationConfigWebApplicationContext context;
+  private ValidationController controller;
   private MockMvc mvc;
 
   @BeforeEach
@@ -61,6 +72,7 @@ class PatchIntegrationTest {
     context.setServletContext(new MockServletContext());
     context.register(ConsumerConfiguration.class, ValidationController.class);
     context.refresh();
+    controller = context.getBean(ValidationController.class);
     mvc = MockMvcBuilders.webAppContextSetup(context).build();
   }
 
@@ -132,6 +144,150 @@ class PatchIntegrationTest {
     assertEquals("Hello JSON:API", body.at("/data/attributes/title").asString());
     assertEquals("9", body.at("/data/relationships/editor/data/id").asString());
     assertFalse(body.has("included"));
+  }
+
+  @Test
+  void bindsIdentifierFreeCreateWithNativeReferencesAndWrappedMeta() throws Exception {
+    mvc.perform(
+            post("/typed/articles")
+                .contentType(JSON_API)
+                .content(
+                    """
+                    {"data":{"type":"articles","relationships":{
+                      "author":{"data":{"type":"people","id":"%1$s"}},
+                      "reviewers":{"data":[{"type":"people","id":"%1$s"}]},
+                      "editor":{"data":{"type":"people","id":"%1$s","meta":{"rank":2}}}
+                    }},"included":[{"type":"people","id":"%1$s","attributes":{"name":"Ada"}}]}
+                    """
+                        .formatted(PERSON_ID)))
+        .andExpect(status().isCreated());
+
+    var input = Objects.requireNonNull(controller.lastTypedCreate);
+    assertEquals(PERSON_ID, input.author().id());
+    assertEquals(List.of(ResourceReference.ofId(PERSON_ID)), input.reviewers());
+    var editor = Objects.requireNonNull(input.editor());
+    assertEquals(ResourceReference.ofId(PERSON_ID), editor.target());
+    assertEquals(new EditorMeta(2), editor.meta());
+  }
+
+  @Test
+  void bindsTypedPatchWithRouteIdentityAndDistinctRelationshipPresence() throws Exception {
+    mvc.perform(typedPatch("42", "")).andExpect(status().isNoContent());
+    var omitted = Objects.requireNonNull(controller.lastTypedPatch);
+    assertEquals("42", omitted.id());
+    assertTrue(omitted.author().isOmitted());
+    assertTrue(omitted.reviewers().isOmitted());
+
+    mvc.perform(
+            typedPatch(
+                "42",
+                """
+                ,"relationships":{"author":{"data":null},"reviewers":{"data":[]}}
+                """))
+        .andExpect(status().isNoContent());
+    var cleared = Objects.requireNonNull(controller.lastTypedPatch);
+    assertEquals(PatchPresence.present(null), cleared.author());
+    assertEquals(PatchPresence.present(List.of()), cleared.reviewers());
+
+    mvc.perform(
+            typedPatch(
+                "42",
+                """
+                ,"relationships":{"author":{"data":{"type":"people","id":"%1$s"}},
+                                  "reviewers":{"data":[{"type":"people","id":"%1$s"}]}}
+                """
+                    .formatted(PERSON_ID)))
+        .andExpect(status().isNoContent());
+    var supplied = Objects.requireNonNull(controller.lastTypedPatch);
+    assertEquals(PatchPresence.present(ResourceReference.ofId(PERSON_ID)), supplied.author());
+    assertEquals(
+        PatchPresence.present(List.of(ResourceReference.ofId(PERSON_ID))), supplied.reviewers());
+
+    var conflict =
+        mvc.perform(typedPatch("43", ""))
+            .andExpect(status().isConflict())
+            .andReturn()
+            .getResponse();
+    assertEquals(
+        "ENDPOINT_IDENTITY_MISMATCH",
+        MAPPER.readTree(conflict.getContentAsByteArray()).at("/errors/0/code").asString());
+    assertSame(supplied, controller.lastTypedPatch);
+  }
+
+  @Test
+  void locatesValidationErrorsOnToOneAndIndexedReferenceIds() throws Exception {
+    assertValidation(
+        mvc.perform(
+            post("/typed/articles")
+                .contentType(JSON_API)
+                .content(
+                    """
+                    {"data":{"type":"articles","relationships":{
+                      "author":{"data":{"type":"people","id":"%1$s"}},
+                      "reviewers":{"data":[{"type":"people","id":"%2$s"},{"type":"people","id":"%1$s"}]}
+                    }}}
+                    """
+                        .formatted(RESERVED_ID, PERSON_ID))),
+        "INVALID_FIELD",
+        Set.of("/data/relationships/author/data/id", "/data/relationships/reviewers/data/1/id"));
+    assertNull(controller.lastTypedCreate);
+  }
+
+  @Test
+  void locatesValidationErrorOnSuppliedTypedPatchReferenceId() throws Exception {
+    assertValidation(
+        mvc.perform(
+            typedPatch(
+                "42",
+                """
+                ,"relationships":{"author":{"data":{"type":"people","id":"%s"}}}
+                """
+                    .formatted(RESERVED_ID))),
+        "INVALID_FIELD",
+        Set.of("/data/relationships/author/data/id"));
+    assertNull(controller.lastTypedPatch);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          "lid":"private-lid" | UNSUPPORTED_REFERENCE_LOCAL_ID
+          "meta":{"value":"private-meta"} | UNSUPPORTED_REFERENCE_IDENTIFIER_META
+          """)
+  void rejectsUnsupportedTypedLinkageBeforeCreateOrPatch(String extraMember, String code)
+      throws Exception {
+    String relationships =
+        """
+        ,"relationships":{"author":{"data":{"type":"people","id":"%s",%s}}}
+        """
+            .formatted(PERSON_ID, extraMember);
+    var create =
+        post("/typed/articles")
+            .contentType(JSON_API)
+            .content("{\"data\":{\"type\":\"articles\"" + relationships + "}}");
+    for (var request : List.of(create, typedPatch("42", relationships))) {
+      var response =
+          mvc.perform(request)
+              .andExpect(status().isBadRequest())
+              .andExpect(content().contentType(JSON_API))
+              .andReturn()
+              .getResponse();
+      var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
+      assertEquals(code, error.path("code").asString());
+      assertFalse(error.has("source"));
+      assertFalse(error.has("detail"));
+      assertFalse(response.getContentAsString().contains("private"));
+    }
+    assertNull(controller.lastTypedCreate);
+    assertNull(controller.lastTypedPatch);
+  }
+
+  private static MockHttpServletRequestBuilder typedPatch(String id, String members) {
+    return patch("/typed/articles/42")
+        .contentType(JSON_API)
+        .content("{\"data\":{\"type\":\"articles\",\"id\":\"" + id + "\"" + members + "}}");
   }
 
   @ParameterizedTest
@@ -273,6 +429,9 @@ class PatchIntegrationTest {
   @RestController
   @JsonApiEndpoint
   static class ValidationController {
+    private @Nullable TypedCreate lastTypedCreate;
+    private @Nullable TypedPatch lastTypedPatch;
+
     @PostMapping("/validation/articles")
     void create(@Valid @RequestBody ArticleCreate input) {
       fail("Invalid create input must not reach the controller");
@@ -281,6 +440,66 @@ class PatchIntegrationTest {
     @PatchMapping("/validation/articles/{id}")
     void update(@Valid @RequestBody ValidatedPatch input) {
       fail("Invalid PATCH input must not reach the controller");
+    }
+
+    @PostMapping("/typed/articles")
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
+    @ResponseStatus(HttpStatus.CREATED)
+    void createTyped(@Valid @RequestBody TypedCreate input) {
+      lastTypedCreate = input;
+    }
+
+    @PatchMapping("/typed/articles/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateTyped(@Valid @RequestBody TypedPatch input) {
+      lastTypedPatch = input;
+    }
+  }
+
+  @JsonApiResource(type = "people")
+  public record Person(@JsonApiId UUID id, @JsonApiAttribute String name) {}
+
+  @JsonApiResource(type = "articles")
+  public record TypedCreate(
+      @JsonApiRelationship @PermittedReference ById<Person, UUID> author,
+      @JsonApiRelationship List<@PermittedReference ResourceReference<Person, UUID>> reviewers,
+      @JsonApiRelationship
+          @Nullable RelationshipLinkage<ResourceReference<Person, UUID>, EditorMeta> editor) {}
+
+  public record EditorMeta(int rank) {}
+
+  @JsonApiResource(type = "articles")
+  record TypedPatch(
+      @JsonApiId String id,
+      @JsonApiRelationship PatchPresence<@PermittedReference ById<Person, UUID>> author,
+      @JsonApiRelationship PatchPresence<List<ResourceReference<Person, UUID>>> reviewers) {}
+
+  @Target({ElementType.FIELD, ElementType.TYPE_USE})
+  @Retention(RetentionPolicy.RUNTIME)
+  @Constraint(validatedBy = PermittedReferenceValidator.class)
+  @SuppressWarnings("unused") // Constraint members are read by Jakarta Validation.
+  @interface PermittedReference {
+    String message() default "private reference policy";
+
+    Class<?>[] groups() default {};
+
+    Class<? extends Payload>[] payload() default {};
+  }
+
+  public static class PermittedReferenceValidator
+      implements ConstraintValidator<PermittedReference, ResourceReference<?, ?>> {
+    @Override
+    public boolean isValid(
+        @Nullable ResourceReference<?, ?> reference, ConstraintValidatorContext context) {
+      if (!ResourceReference.ofId(RESERVED_ID).equals(reference)) {
+        return true;
+      }
+      context.disableDefaultConstraintViolation();
+      context
+          .buildConstraintViolationWithTemplate(context.getDefaultConstraintMessageTemplate())
+          .addPropertyNode("id")
+          .addConstraintViolation();
+      return false;
     }
   }
 

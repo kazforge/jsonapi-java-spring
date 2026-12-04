@@ -107,9 +107,10 @@ to their `@BindParam` keys.
 
 | HTTP status | Failure condition | Error `code` | `source` member |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/0.8.0/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
-| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/0.8.0/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
-| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/0.8.0/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
+| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/0.9.0/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
+| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/0.9.0/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
+| `400 Bad Request` | Typed relationship reference with `lid` or with identifier `meta` and no `RelationshipLinkage` wrapper | `UNSUPPORTED_REFERENCE_LOCAL_ID` or `UNSUPPORTED_REFERENCE_IDENTIFIER_META`, respectively | Omitted |
+| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/0.9.0/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
 | `400 Bad Request` | Undeclared opaque query parameter on `@JsonApiQueryParams` | `UNSUPPORTED_QUERY_PARAMETER` | `source.parameter` |
 | `400 Bad Request` | `@JsonApiQueryParams` conversion failure or `@Valid` violation | `INVALID_QUERY_PARAMETER` | `source.parameter` when supplied |
 | `400 Bad Request` | `@Valid @RequestBody` create or typed PATCH violation | `INVALID_FIELD` or `INVALID_RESOURCE` | `source.pointer` when proven |
@@ -120,7 +121,7 @@ to their `@BindParam` keys.
 | `409 Conflict` | Resource `PATCH` body `type` or `id` conflicts with endpoint route identity | `ENDPOINT_IDENTITY_MISMATCH` | Omitted |
 | `415 Unsupported Media Type` | Request body does not use valid `application/vnd.api+json` | `UNSUPPORTED_MEDIA_TYPE` | `source.header: "Content-Type"` |
 | `500 Internal Server Error` | Unsupported MVC conversion or server-side request binding failure | `RESOURCE_BINDING_FAILED` | Omitted |
-| `500 Internal Server Error` | Response serialization failure (including disallowed `include` after a `POST`/`PATCH` mutation handler) | `RESPONSE_SERIALIZATION_FAILED` | Omitted |
+| `500 Internal Server Error` | Response serialization failure, including a selected include with an identity-only reference or disallowed `include` after a `POST`/`PATCH` mutation handler | `RESPONSE_SERIALIZATION_FAILED` | Omitted |
 
 ## Standard MVC and status errors {#standard-mvc-and-status-errors}
 
