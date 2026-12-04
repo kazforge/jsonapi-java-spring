@@ -4,12 +4,20 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
+import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiRelationship;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
+import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
 import com.kazforge.jsonapi.example.boot.ArticleApplication;
 import com.kazforge.jsonapi.example.boot.Articles;
+import com.kazforge.jsonapi.example.boot.Articles.Person;
+import com.kazforge.jsonapi.mapping.ResourceReference;
 import com.kazforge.jsonapi.representation.IncludePolicy;
 import com.kazforge.jsonapi.representation.RelationshipAllowance;
 import com.kazforge.jsonapi.representation.RepresentationPolicy;
+import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiProtocolExceptionResolver;
 import jakarta.servlet.http.HttpServletRequest;
@@ -28,11 +36,15 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotWritableException;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.web.server.ResponseStatusException;
@@ -45,7 +57,8 @@ import tools.jackson.databind.json.JsonMapper;
   ApplicationPolicyTest.Policy.class,
   ApplicationPolicyTest.ValidationAdvice.class,
   BootHttpTest.Commands.class,
-  ApplicationPolicyTest.CreateAdvice.class
+  ApplicationPolicyTest.CreateAdvice.class,
+  ApplicationPolicyTest.TypedRepresentations.class
 })
 class ApplicationPolicyTest {
   private static final String API = "application/vnd.api+json";
@@ -73,6 +86,58 @@ class ApplicationPolicyTest {
     assertFalse(doc.at("/data/0").has("attributes"));
     assertEquals("7", doc.at("/data/0/relationships/author/data/id").asString());
     assertEquals("Ada", doc.at("/included/0/attributes/name").asString());
+  }
+
+  @Test
+  void writesTypedReferenceLinkageAndIncludesMaterializedAuthor() throws Exception {
+    var expectedLinkage = mapper.readTree("{\"type\":\"people\",\"id\":\"7\"}");
+    for (String id : Set.of("materialized", "identity-only")) {
+      var result =
+          mvc.perform(get("/typed/articles/" + id))
+              .andExpect(status().isOk())
+              .andExpect(content().contentType(API))
+              .andReturn();
+      var doc = mapper.readTree(result.getResponse().getContentAsByteArray());
+      assertEquals(expectedLinkage, doc.at("/data/relationships/author/data"));
+      assertFalse(doc.has("included"));
+    }
+
+    var included =
+        mvc.perform(get("/typed/articles/materialized").queryParam("include", "author"))
+            .andExpect(status().isOk())
+            .andReturn();
+    var doc = mapper.readTree(included.getResponse().getContentAsByteArray());
+    assertEquals(expectedLinkage, doc.at("/data/relationships/author/data"));
+    assertEquals(1, doc.path("included").size());
+    assertEquals("7", doc.at("/included/0/id").asString());
+    assertEquals("Ada", doc.at("/included/0/attributes/name").asString());
+  }
+
+  @Test
+  void selectedIdentityOnlyReferenceFailsWithoutPartialOutput() throws Exception {
+    var result =
+        mvc.perform(get("/typed/articles/identity-only").queryParam("include", "author"))
+            .andExpect(status().isInternalServerError())
+            .andExpect(content().contentType(API))
+            .andExpect(
+                content()
+                    .string(
+                        """
+                        {"errors":[{"status":"500","code":"RESPONSE_SERIALIZATION_FAILED","title":"Internal Server Error"}]}\
+                        """))
+            .andReturn();
+    var failure =
+        assertInstanceOf(HttpMessageNotWritableException.class, result.getResolvedException());
+    var mapping = assertInstanceOf(JsonApiMappingException.class, failure.getCause());
+    assertEquals(MappingDiagnostic.INCLUDED_RESOURCE_NOT_MATERIALIZED, mapping.diagnostic());
+
+    var invalid =
+        mvc.perform(get("/typed/articles/identity-only").queryParam("include", "unknown"))
+            .andExpect(status().isBadRequest())
+            .andReturn();
+    var error = mapper.readTree(invalid.getResponse().getContentAsByteArray()).at("/errors/0");
+    assertEquals("DISALLOWED_INCLUDE_PATH", error.path("code").asString());
+    assertEquals("include", error.at("/source/parameter").asString());
   }
 
   @Test
@@ -151,6 +216,23 @@ class ApplicationPolicyTest {
     @Bean
     LocalValidatorFactoryBean validator() {
       return new LocalValidatorFactoryBean();
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  public record TypedArticle(
+      @JsonApiId String id, @JsonApiRelationship ResourceReference<Person, String> author) {}
+
+  @RestController
+  @JsonApiEndpoint
+  static class TypedRepresentations {
+    @GetMapping("/typed/articles/{id}")
+    TypedArticle get(@PathVariable("id") String id) {
+      return new TypedArticle(
+          id,
+          "materialized".equals(id)
+              ? ResourceReference.ofResource(new Person("7", "Ada"))
+              : ResourceReference.ofId("7"));
     }
   }
 

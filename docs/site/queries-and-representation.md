@@ -230,8 +230,8 @@ Sparse fieldsets control serialized fields, not database projections.
 There is no manual serialization step in the controller. The same selection rules apply to
 `JsonApiNullableResponse<T>`: for an absent single resource, an explicit permitted include still
 produces `"included":[]`, while unknown or denied paths keep the same diagnostics. See Core's
-[Query and representation guide](https://jsonapi.kazforge.com/core/0.8.0/query-and-representation/)
-and [Representation policy configuration](https://jsonapi.kazforge.com/core/0.8.0/configuration/#representation-policy)
+[Query and representation guide](https://jsonapi.kazforge.com/core/0.9.0/query-and-representation/)
+and [Representation policy configuration](https://jsonapi.kazforge.com/core/0.9.0/configuration/#representation-policy)
 for multi-hop includes, `FieldPolicy`, and traversal depth and count limits.
 
 ## Read-time vs. write-time `include` errors {#read-time-vs-write-time-include-errors}

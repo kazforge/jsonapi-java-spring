@@ -467,7 +467,9 @@ public final class JsonApiResourceHttpMessageConverter
     return switch (diagnostic) {
       case RESOURCE_TYPE_MISMATCH,
           RELATIONSHIP_CARDINALITY_MISMATCH,
-          IDENTIFIER_CONVERSION_FAILED ->
+          IDENTIFIER_CONVERSION_FAILED,
+          UNSUPPORTED_REFERENCE_LOCAL_ID,
+          UNSUPPORTED_REFERENCE_IDENTIFIER_META ->
           true;
       default -> false;
     };
