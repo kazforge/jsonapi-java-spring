@@ -20,7 +20,7 @@ Choose your setup below; both use the same resource records and controller.
 
         ```kotlin
         dependencies {
-            implementation("com.kazforge:jsonapi-java-spring-boot-starter:0.10.0")
+            implementation("com.kazforge:jsonapi-java-spring-boot-starter:0.11.0")
         }
         ```
 
@@ -30,7 +30,7 @@ Choose your setup below; both use the same resource records and controller.
         <dependency>
             <groupId>com.kazforge</groupId>
             <artifactId>jsonapi-java-spring-boot-starter</artifactId>
-            <version>0.10.0</version>
+            <version>0.11.0</version>
         </dependency>
         ```
 
@@ -52,7 +52,7 @@ Choose your setup below; both use the same resource records and controller.
 
         ```kotlin
         dependencies {
-            implementation("com.kazforge:jsonapi-java-spring-webmvc:0.10.0")
+            implementation("com.kazforge:jsonapi-java-spring-webmvc:0.11.0")
         }
         ```
 
@@ -62,7 +62,7 @@ Choose your setup below; both use the same resource records and controller.
         <dependency>
             <groupId>com.kazforge</groupId>
             <artifactId>jsonapi-java-spring-webmvc</artifactId>
-            <version>0.10.0</version>
+            <version>0.11.0</version>
         </dependency>
         ```
 
@@ -338,8 +338,8 @@ for non-null resources and collections.
 
 <!-- x-release-please-start-version -->
 
-- [Spring Boot WebMVC consumer (`examples/boot-webmvc`)](https://github.com/kazforge/jsonapi-java-spring/tree/v0.10.0/examples/boot-webmvc)
-- [Standalone Jackson 3 WebMVC consumer (`examples/jackson3-webmvc`)](https://github.com/kazforge/jsonapi-java-spring/tree/v0.10.0/examples/jackson3-webmvc)
+- [Spring Boot WebMVC consumer (`examples/boot-webmvc`)](https://github.com/kazforge/jsonapi-java-spring/tree/v0.11.0/examples/boot-webmvc)
+- [Standalone Jackson 3 WebMVC consumer (`examples/jackson3-webmvc`)](https://github.com/kazforge/jsonapi-java-spring/tree/v0.11.0/examples/jackson3-webmvc)
 
 <!-- x-release-please-end -->
 

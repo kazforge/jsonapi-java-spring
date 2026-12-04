@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* **webmvc:** support typed resource references ([721e8df](https://github.com/kazforge/jsonapi-java-spring/commit/721e8df38ec5278b88273ed21a133b21b0224990))
+
 ## [0.10.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.9.0...v0.10.0) (2026-12-01)
 
 
