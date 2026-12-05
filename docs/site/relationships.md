@@ -193,9 +193,10 @@ An empty to-many `GET` returns `200 OK` with `{"data":[]}`. Mutation handlers ma
   `@RequestBody ResourceIdentifier` on `PATCH`) fail closed as server configuration errors.
 - **No included resources on conventional linkage binding (`400 Bad Request`):**
   `JsonApiRelationshipHttpMessageConverter` reads and writes minimal identifier documents only and
-  cannot hydrate related DTOs. Any request with a non-empty `include` query parameter on this
-  converter path is rejected before body binding or response serialization with
-  `DISALLOWED_INCLUDE_PATH` and `source.parameter: "include"`.
+  cannot hydrate related DTOs. Conventional POST, PATCH, and DELETE reject a nonempty `include`
+  before handler invocation, including optional-body requests and HTTP 204 responses. The error is
+  `DISALLOWED_INCLUDE_PATH` with `include` as `source.parameter`. Omission and `include=` both
+  allow linkage mutations.
 - **Advanced relationship documents:** When a relationship endpoint must return top-level `links`,
   `meta`, or `included` resources, write a Core `JsonApiDocument` directly with
   `JsonApiDocumentResponseWriter` (see

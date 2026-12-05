@@ -16,6 +16,7 @@ import com.kazforge.jsonapi.mapping.ResourceReference;
 import com.kazforge.jsonapi.mapping.ResourceReference.ById;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResponse;
 import jakarta.validation.Constraint;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
@@ -27,7 +28,9 @@ import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -42,6 +45,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -361,6 +365,112 @@ class PatchIntegrationTest {
   }
 
   @Test
+  void invalidPatchSelectionPrecedesBindingAndKeepsState() throws Exception {
+    var before = Map.copyOf(controller.titles.values);
+    for (String body : List.of(patchTitle("42"), "{malformed")) {
+      var response =
+          mvc.perform(
+                  patch("/mutation/articles/42")
+                      .contentType(JSON_API)
+                      .content(body)
+                      .queryParam("include", "author")
+                      .queryParam("fields[articles]", "title")
+                      .queryParam("fields[people]", "unknown"))
+              .andExpect(status().isBadRequest())
+              .andExpect(content().contentType(JSON_API))
+              .andReturn()
+              .getResponse();
+      var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
+      assertEquals("INVALID_FIELDSET_FIELD", error.path("code").asString());
+      assertEquals("fields[people]", error.at("/source/parameter").asString());
+      assertFalse(error.path("source").has("pointer"));
+    }
+    mvc.perform(
+            patch("/mutation/articles/42")
+                .contentType(JSON_API)
+                .content(patchTitle("43"))
+                .queryParam("include", "author"))
+        .andExpect(status().isConflict());
+    assertEquals(0, controller.mutationCalls);
+    assertEquals(0, controller.titles.calls);
+    assertEquals(before, controller.titles.values);
+  }
+
+  @Test
+  void writesValidPatchAndKeepsEmptySelectionsDistinct() throws Exception {
+    var patch = patch("/mutation/articles/42").contentType(JSON_API).content(patchTitle("42"));
+    var absent =
+        MAPPER.readTree(
+            mvc.perform(patch)
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray());
+    assertFalse(absent.has("included"));
+    assertEquals("Saved", absent.at("/data/0/attributes/title").asString());
+
+    var empty =
+        MAPPER.readTree(
+            mvc.perform(
+                    patch("/mutation/articles/42")
+                        .contentType(JSON_API)
+                        .content(patchTitle("42"))
+                        .queryParam("include", "")
+                        .queryParam("fields[articles]", ""))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray());
+    assertEquals(MAPPER.readTree("[]"), empty.path("included"));
+    assertFalse(empty.at("/data/0").has("attributes"));
+
+    var compound =
+        MAPPER.readTree(
+            mvc.perform(
+                    patch("/mutation/articles/42")
+                        .contentType(JSON_API)
+                        .content(patchTitle("42"))
+                        .queryParam("include", "author")
+                        .queryParam("fields[articles]", "author")
+                        .queryParam("fields[people]", "name"))
+                .andExpect(status().isOk())
+                .andReturn()
+                .getResponse()
+                .getContentAsByteArray());
+    assertEquals("Ada", compound.at("/included/0/attributes/name").asString());
+    assertEquals(3, controller.mutationCalls);
+    assertEquals(3, controller.titles.calls);
+    assertEquals(Map.of("42", "Saved"), controller.titles.values);
+  }
+
+  private static String patchTitle(String id) {
+    return """
+    {"data":{"type":"articles","id":"%s","attributes":{"title":"Saved"}}}
+    """
+        .formatted(id);
+  }
+
+  @Test
+  void rejectsInvalidFieldsOnAnEmptyDeclaredCollection() throws Exception {
+    var response =
+        mvc.perform(post("/mutation/empty").queryParam("fields[articles]", "unknown"))
+            .andExpect(status().isBadRequest())
+            .andReturn()
+            .getResponse();
+    assertEquals(
+        "fields[articles]",
+        MAPPER
+            .readTree(response.getContentAsByteArray())
+            .at("/errors/0/source/parameter")
+            .asString());
+    assertEquals(0, controller.mutationCalls);
+    mvc.perform(post("/mutation/empty").queryParam("fields[articles]", "title"))
+        .andExpect(status().isOk())
+        .andExpect(content().string("{\"data\":[]}"));
+    assertEquals(1, controller.mutationCalls);
+  }
+
+  @Test
   void ordinaryHandlersKeepTheirOwnBodyHandling() throws Exception {
     var response =
         mvc.perform(
@@ -431,6 +541,26 @@ class PatchIntegrationTest {
   static class ValidationController {
     private @Nullable TypedCreate lastTypedCreate;
     private @Nullable TypedPatch lastTypedPatch;
+    final Titles titles = new Titles();
+    int mutationCalls;
+
+    @PostMapping("/mutation/empty")
+    List<MutationArticle> empty() {
+      mutationCalls++;
+      return List.of();
+    }
+
+    @PatchMapping("/mutation/articles/{id}")
+    ResponseEntity<JsonApiResponse<List<MutationArticle>>> mutate(
+        @Valid @RequestBody ArticlePatch input) {
+      mutationCalls++;
+      String title = titles.save(input.id(), input.title());
+      return ResponseEntity.ok(
+          JsonApiResponse.of(
+              List.of(
+                  new MutationArticle(
+                      input.id(), title, new ArticleController.Person("7", "Ada")))));
+    }
 
     @PostMapping("/validation/articles")
     void create(@Valid @RequestBody ArticleCreate input) {
@@ -453,6 +583,25 @@ class PatchIntegrationTest {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void updateTyped(@Valid @RequestBody TypedPatch input) {
       lastTypedPatch = input;
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  public record MutationArticle(
+      @JsonApiId String id,
+      @JsonApiAttribute String title,
+      @JsonApiRelationship ArticleController.Person author) {}
+
+  static class Titles {
+    final Map<String, String> values = new HashMap<>(Map.of("42", "Original"));
+    int calls;
+
+    String save(String id, PatchPresence<String> change) {
+      calls++;
+      if (change instanceof PatchPresence.Present<String>(var title)) {
+        values.put(id, title);
+      }
+      return Objects.requireNonNull(values.get(id));
     }
   }
 

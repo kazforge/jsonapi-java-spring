@@ -170,16 +170,34 @@ class BootHttpTest {
   }
 
   @Test
+  void validatesInheritedNullableMutationEvenWithAbsentData() throws Exception {
+    var valid = exchange("POST", "/nullable-generic-absent?fields%5Bboxes%5D=value", "", API, API);
+    assertEquals(200, valid.statusCode(), valid::body);
+    assertTrue(body(valid).path("data").isNull());
+
+    var invalid = exchange("POST", "/nullable-generic-absent?fields%5Bboxes%5D=bad", "", API, API);
+    assertEquals(400, invalid.statusCode(), invalid::body);
+    var error = body(invalid).at("/errors/0");
+    assertEquals("INVALID_FIELDSET_FIELD", error.path("code").asString());
+    assertEquals("fields[boxes]", error.at("/source/parameter").asString());
+  }
+
+  @Test
   void selectsOnlyProvenIncludeErrorsOnReads() throws Exception {
     for (String include : List.of("author", "unknown")) {
       var response = exchange("GET", "/articles/42?include=" + include, "", API, API);
       assertEquals(400, response.statusCode(), response::body);
       assertEquals("include", body(response).at("/errors/0/source/parameter").asString());
     }
-    // The controller has already accepted this create. Do not imply a retryable input error.
+  }
+
+  @Test
+  void rejectsDeniedCreateIncludeThroughBootAutoConfiguration() throws Exception {
     var mutation = exchange("POST", "/articles?include=author", PATCH, API, API);
-    assertEquals(500, mutation.statusCode(), mutation::body);
-    assertEquals("RESPONSE_SERIALIZATION_FAILED", body(mutation).at("/errors/0/code").asString());
+    assertEquals(400, mutation.statusCode(), mutation::body);
+    var error = body(mutation).at("/errors/0");
+    assertEquals("DENIED_RELATIONSHIP_INCLUDE", error.path("code").asString());
+    assertEquals("include", error.at("/source/parameter").asString());
   }
 
   @Test
@@ -464,7 +482,9 @@ class BootHttpTest {
       return JsonApiNullableResponse.of(new NullableBox<>("1", nullableValue()));
     }
 
-    @GetMapping("/nullable-generic-absent")
+    @RequestMapping(
+        path = "/nullable-generic-absent",
+        method = {RequestMethod.GET, RequestMethod.POST})
     JsonApiNullableResponse<NullableBox<T>> absent() {
       return JsonApiNullableResponse.of(null);
     }
