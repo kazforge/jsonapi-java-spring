@@ -289,6 +289,43 @@ class RelationshipIntegrationTest {
   }
 
   @Test
+  void rejectsLinkageMutationsEvenWhenAnOptionalBodySkipsTheConverter() throws Exception {
+    var linkage = "{\"data\":[{\"type\":\"people\",\"id\":\"7\"}]}";
+    for (MockHttpServletRequestBuilder request :
+        List.of(
+            patch("/linkage/optional"),
+            patch("/linkage/one")
+                .contentType(JSON_API)
+                .content("{\"data\":{\"type\":\"people\",\"id\":\"7\"}}"),
+            patch("/linkage/many").contentType(JSON_API).content(linkage),
+            post("/linkage/many").contentType(JSON_API).content(linkage),
+            delete("/linkage/no-content").contentType(JSON_API).content(linkage))) {
+      var response =
+          mvc.perform(request.queryParam("include", "author"))
+              .andExpect(status().isBadRequest())
+              .andReturn()
+              .getResponse();
+      var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
+      assertEquals("DISALLOWED_INCLUDE_PATH", error.path("code").asString());
+      assertEquals("include", error.at("/source/parameter").asString());
+    }
+    assertEquals(0, controller.calls);
+    assertEquals(0, controller.optionalCalls);
+    assertNull(controller.lastOne);
+    assertEquals(List.of(), controller.lastMany);
+
+    mvc.perform(patch("/linkage/optional")).andExpect(status().isNoContent());
+    mvc.perform(
+            patch("/linkage/optional").queryParam("include", "").queryParam("fields[people]", ""))
+        .andExpect(status().isNoContent());
+    assertEquals(2, controller.optionalCalls);
+    mvc.perform(
+            post("/linkage/many").contentType(JSON_API).content(linkage).queryParam("include", ""))
+        .andExpect(status().isOk());
+    assertEquals(List.of(ResourceIdentifier.of("people", "7")), controller.lastMany);
+  }
+
+  @Test
   void ordinaryNullResourcePatchAndRelatedResourceGetRemainIsolated() throws Exception {
     mvc.perform(get("/linkage/plain-null"))
         .andExpect(status().isOk())
@@ -313,7 +350,7 @@ class RelationshipIntegrationTest {
   @Test
   void advancedDocumentTransportRetainsApplicationOwnedIncludeSupport() throws Exception {
     var response =
-        mvc.perform(get("/linkage/advanced?include=person"))
+        mvc.perform(post("/linkage/advanced?include=person"))
             .andExpect(status().isOk())
             .andExpect(content().contentType(JSON_API))
             .andReturn()
@@ -334,6 +371,7 @@ class RelationshipIntegrationTest {
   @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
   static class LinkageController {
     int calls;
+    int optionalCalls;
     @Nullable JsonApiToOneRelationship lastOne;
     List<ResourceIdentifier> lastMany = List.of();
 
@@ -367,6 +405,7 @@ class RelationshipIntegrationTest {
     @PatchMapping("/linkage/optional")
     ResponseEntity<JsonApiToOneRelationship> optional(
         @RequestBody(required = false) @Nullable JsonApiToOneRelationship value) {
+      optionalCalls++;
       return value == null ? ResponseEntity.noContent().build() : ResponseEntity.ok(value);
     }
 
@@ -467,7 +506,7 @@ class RelationshipIntegrationTest {
       this.runtime = runtime;
     }
 
-    @GetMapping("/linkage/advanced")
+    @PostMapping("/linkage/advanced")
     void advanced(HttpServletResponse response) throws IOException {
       // This application explicitly owns include support and builds the advanced representation.
       var document =

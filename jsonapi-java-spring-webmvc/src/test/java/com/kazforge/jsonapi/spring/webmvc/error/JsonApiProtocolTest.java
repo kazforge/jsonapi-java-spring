@@ -13,15 +13,21 @@ import com.kazforge.jsonapi.diagnostic.*;
 import com.kazforge.jsonapi.document.DocumentReadContext;
 import com.kazforge.jsonapi.document.PrimaryDataKind;
 import com.kazforge.jsonapi.mapping.MappedDocument;
+import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiDocumentResponseWriter;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageConverter;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResponse;
 import com.kazforge.jsonapi.spring.webmvc.media.*;
 import com.kazforge.jsonapi.spring.webmvc.request.*;
 import java.io.*;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
 import java.util.*;
+import java.util.function.BiConsumer;
 import org.jspecify.annotations.NullMarked;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +39,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.HttpMessageNotWritableException;
@@ -90,6 +97,123 @@ class JsonApiProtocolTest {
     assertEquals("Invalid query parameter", error.title());
     assertEquals(parameter, error.source() == null ? null : error.source().parameter());
     assertNull(error.detail());
+  }
+
+  @Test
+  void validatesTheCompleteInheritedResourceTypeBeforeAConditionalBodylessResponse()
+      throws Exception {
+    var controller = new MutationController();
+    var mvc =
+        mutationMvc(
+            controller,
+            (type, selection) -> {
+              var generic = assertInstanceOf(ParameterizedType.class, type);
+              assertEquals(Payload.class, generic.getRawType());
+              assertArrayEquals(new Type[] {String.class}, generic.getActualTypeArguments());
+              assertTrue(selection.includeRequested());
+              assertEquals(List.of(), selection.includePaths());
+              assertEquals(Map.of("payloads", List.of()), selection.fieldsets());
+            });
+    mvc.perform(post("/mutation").queryParam("include", "").queryParam("fields[payloads]", ""))
+        .andExpect(status().isNoContent());
+    assertEquals(1, controller.calls);
+  }
+
+  @Test
+  void refusesAmbiguousTypesBeforeUsingTheRuntime() throws Exception {
+    var controller = new MutationController();
+    var mvc = mutationMvc(controller, (type, selection) -> fail("No resource type is available"));
+    for (String path : List.of("/mutation/unknown", "/mutation/wildcard", "/mutation/async")) {
+      mvc.perform(post(path).queryParam("include", "author"))
+          .andExpect(status().isInternalServerError());
+      assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+      assertNull(runtime.error().source());
+    }
+    assertEquals(0, controller.calls);
+  }
+
+  @Test
+  void rejectsUnsupportedBodylessSelectionsAndKeepsEmptyInclude() throws Exception {
+    var controller = new MutationController();
+    var mvc =
+        mutationMvc(controller, (type, selection) -> fail("Bodyless responses use no runtime"));
+    mvc.perform(
+            post("/mutation/bodyless")
+                .queryParam("include", "author")
+                .queryParam("fields[payloads]", ""))
+        .andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_INCLUDE_PATH", runtime.error().code());
+    assertEquals("include", Objects.requireNonNull(runtime.error().source()).parameter());
+    mvc.perform(post("/mutation/bodyless").queryParam("fields[payloads]", ""))
+        .andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_FIELD", runtime.error().code());
+    assertEquals("fields[payloads]", Objects.requireNonNull(runtime.error().source()).parameter());
+    assertEquals(0, controller.calls);
+    mvc.perform(post("/mutation/bodyless").queryParam("include", ""))
+        .andExpect(status().isNoContent());
+    assertEquals(1, controller.calls);
+  }
+
+  @Test
+  void rejectsUnconfiguredOrUnsupportedRuntimeAndUnprovenAttribution() throws Exception {
+    var controller = new MutationController();
+    var legacy =
+        MockMvcBuilders.standaloneSetup(controller)
+            .addInterceptors(new JsonApiRequestContextInterceptor())
+            .setHandlerExceptionResolvers(new JsonApiProtocolExceptionResolver(runtime))
+            .build();
+    legacy
+        .perform(post("/mutation").queryParam("include", "author"))
+        .andExpect(status().isInternalServerError());
+    assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+
+    List<RuntimeException> failures =
+        List.of(
+            new UnsupportedOperationException("private"),
+            JsonApiMappingException.forParameter(
+                MappingDiagnostic.INVALID_FIELDSET_FIELD, null, "fields[other]", "private"),
+            JsonApiMappingException.forParameter(
+                MappingDiagnostic.INCLUDED_RESOURCE_NOT_MATERIALIZED, null, "include", "private"),
+            JsonApiMappingException.withoutLocation(
+                MappingDiagnostic.INVALID_INCLUDE_PATH, null, "private"));
+    for (RuntimeException failure : failures) {
+      var mvc =
+          mutationMvc(
+              controller,
+              (type, selection) -> {
+                throw failure;
+              });
+      mvc.perform(
+              post("/mutation").queryParam("include", "author").queryParam("fields[payloads]", ""))
+          .andExpect(status().isInternalServerError());
+      assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+      assertNull(runtime.error().source());
+      assertNull(runtime.error().detail());
+    }
+    assertEquals(0, controller.calls);
+  }
+
+  private MockMvc mutationMvc(
+      MutationController controller, BiConsumer<Type, RepresentationSelection> validate) {
+    var resourceRuntime =
+        new RecordingRuntime() {
+          @Override
+          public JsonApiResources resources() {
+            return (JsonApiResources)
+                Proxy.newProxyInstance(
+                    JsonApiResources.class.getClassLoader(),
+                    new Class<?>[] {JsonApiResources.class},
+                    (proxy, method, args) -> {
+                      assertEquals("validateRepresentation", method.getName());
+                      validate.accept((Type) args[0], (RepresentationSelection) args[1]);
+                      return null;
+                    });
+          }
+        };
+    return MockMvcBuilders.standaloneSetup(controller)
+        .addInterceptors(new JsonApiRequestContextInterceptor(resourceRuntime))
+        .setHandlerExceptionResolvers(new JsonApiProtocolExceptionResolver(runtime))
+        .build();
   }
 
   @Test
@@ -628,6 +752,46 @@ class JsonApiProtocolTest {
   }
 
   interface UnsupportedId {}
+
+  record Payload<T>(T value) {}
+
+  abstract static class GenericMutation<T> {
+    int calls;
+
+    @PostMapping("/mutation")
+    ResponseEntity<JsonApiResponse<List<Payload<T>>>> selected() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class MutationController extends GenericMutation<String> {
+    @PostMapping("/mutation/bodyless")
+    ResponseEntity<Void> bodyless() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mutation/unknown")
+    ResponseEntity<Object> unknown() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mutation/wildcard")
+    ResponseEntity<List<? extends Payload<String>>> wildcard() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mutation/async")
+    java.util.concurrent.Callable<Payload<String>> asyncMutation() {
+      calls++;
+      return () -> new Payload<>("unexpected");
+    }
+  }
 
   @Retention(RetentionPolicy.RUNTIME)
   @ResponseStatus(code = HttpStatus.GONE, reason = "private reason")

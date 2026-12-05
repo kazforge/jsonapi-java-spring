@@ -7,10 +7,9 @@ import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.diagnostic.JsonApiDocumentReadException;
 import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
-import com.kazforge.jsonapi.query.JsonApiQueryException;
-import com.kazforge.jsonapi.query.QueryDiagnostic;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
+import com.kazforge.jsonapi.spring.webmvc.internal.MutationRepresentation;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -97,7 +96,7 @@ public final class JsonApiRelationshipHttpMessageConverter
       throw new HttpMessageConversionException(
           "Relationship request requires to-one PATCH or to-many PATCH/POST/DELETE");
     }
-    requireLinkageSelection(context);
+    MutationRepresentation.requireLinkageSelection(context.representationSelection());
     try {
       return one
           ? new JsonApiToOneRelationship(runtime.relationships().readToOne(input.getBody()))
@@ -163,7 +162,7 @@ public final class JsonApiRelationshipHttpMessageConverter
     if (response != null && (response.isCommitted() || response.getStatus() == 204)) {
       return;
     }
-    requireLinkageSelection(context);
+    MutationRepresentation.requireLinkageSelection(context.representationSelection());
     ByteArrayOutputStream serialized = new ByteArrayOutputStream();
     try {
       switch (body) {
@@ -188,15 +187,6 @@ public final class JsonApiRelationshipHttpMessageConverter
           "Could not serialize JSON:API relationship response", failure);
     }
     JsonApiBodyWriter.write(serialized, output, response);
-  }
-
-  private static void requireLinkageSelection(JsonApiRequestContext context) {
-    if (!context.representationSelection().includePaths().isEmpty()) {
-      throw new JsonApiQueryException(
-          QueryDiagnostic.DISALLOWED_INCLUDE_PATH,
-          "include",
-          "Conventional relationship binding does not support included resources");
-    }
   }
 
   private static boolean isIdentifierList(@Nullable Type type) {

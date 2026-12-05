@@ -53,9 +53,13 @@ public enum ProtocolError {
   }
 
   public ErrorObject error(@Nullable ErrorSource source) {
+    return error(source, code);
+  }
+
+  ErrorObject error(@Nullable ErrorSource source, String errorCode) {
     return ErrorObject.builder()
         .status(Integer.toString(status.value()))
-        .code(code)
+        .code(errorCode)
         .title(title)
         .source(source)
         .build();
