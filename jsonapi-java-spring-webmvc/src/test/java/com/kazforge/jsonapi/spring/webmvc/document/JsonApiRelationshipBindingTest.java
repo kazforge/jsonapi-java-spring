@@ -292,7 +292,9 @@ class JsonApiRelationshipBindingTest {
 
   @Test
   void includeRejectionPrecedesMutationAndDoesNotBecomeAServerError() throws Exception {
-    dispatch("PATCH", "relationship", "include=author");
+    assertThrows(
+        JsonApiQueryException.class, () -> dispatch("PATCH", "relationship", "include=author"));
+    dispatch("PATCH", "advanced", "include=author");
     assertReadFailure(JsonApiQueryException.class, JsonApiToOneRelationship.class);
     var output = new MockHttpOutputMessage();
     assertThrows(JsonApiQueryException.class, () -> converter.write(ID, JSON_API, output));
@@ -360,6 +362,11 @@ class JsonApiRelationshipBindingTest {
   }
 
   static class Controller {
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    JsonApiDocument advanced() {
+      throw new AssertionError("Only endpoint metadata is used by this fixture");
+    }
+
     @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
     void relationship() {
       // Only endpoint metadata is read by the interceptor; this method is never invoked.

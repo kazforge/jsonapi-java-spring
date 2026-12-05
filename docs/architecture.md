@@ -32,11 +32,11 @@ Dependencies resolve from Maven Central; the Plugin Portal also supplies build t
 Spring integration's core dependency boundary is released public neutral APIs, not
 core source or internal packages.
 
-The WebMVC module exposes `jsonapi-java-api:0.9.0`, `jsonapi-java-query:0.9.0`, Spring WebMVC,
-the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.9.0 is the supported Core baseline.
+The WebMVC module exposes `jsonapi-java-api:0.10.0`, `jsonapi-java-query:0.10.0`, Spring WebMVC,
+the Servlet 6.1 API, and the Jakarta Validation 3.1 API. Core 0.10.0 is the supported Core baseline.
 The adapter's production and test dependencies contain no Jackson runtime. A Jakarta Validation
 provider is used in tests and in the separate non-published consumer example, never in the adapter
-runtime. The example uses `jsonapi-java-jackson3:0.9.0` from Maven Central and supplies the neutral
+runtime. The example uses `jsonapi-java-jackson3:0.10.0` from Maven Central and supplies the neutral
 `JsonApi` runtime and the validator. No source substitution or local Core build is used.
 
 ## Request boundary
@@ -115,8 +115,9 @@ application-owned 204 responses. Status and headers stay application-owned. Inva
 documents and cardinality mismatches reuse the safe 400 resolver; runtime/configuration and
 response failures remain server errors. See [ADR 0009](adr/0009-operation-aware-relationship-linkage-binding.md).
 
-The linkage-only path cannot fulfill nonempty requested `include` paths and rejects them with
-the existing query diagnostic/error pipeline, before mutation binding or response serialization.
+The request-context interceptor rejects nonempty `include` on conventional linkage mutations
+before handler invocation, including bodyless responses. The linkage converter enforces the same
+restriction whenever it reads or writes a linkage document.
 Applications retain query support policy; advanced relationship responses use explicit document
 transport for links, meta, or included resources. That transport is not subject to the conventional
 converter's include restriction. There is no automatic DTO hydration or adapter-owned mutation.
@@ -127,6 +128,11 @@ attribution. Servlet body/form parameters are not merged. Parsed query state is 
 request by raw query input for redispatch; operation metadata is refreshed for each handler.
 Ordinary handlers clear the dispatch context. Representation selection is the query's existing
 neutral value, not a separate Spring model or effective authorization decision.
+
+Before conventional resource POST/PATCH argument binding, the interceptor resolves the matched
+handler's declared response resource type and delegates selection validation to the same runtime
+used for writing. Only Core's attributed static selection diagnostics become query errors. Value
+materialization and response serialization stay with the buffered writer.
 
 Controllers can read opaque filter, page, and custom values from `JsonApiRequestContext.query()`
 or accept a typed query DTO. Register `JsonApiQueryParamsArgumentResolver` and annotate the

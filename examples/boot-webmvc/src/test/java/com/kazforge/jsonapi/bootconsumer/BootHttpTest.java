@@ -2,6 +2,7 @@ package com.kazforge.jsonapi.bootconsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.kazforge.jsonapi.annotation.JsonApiAttribute;
 import com.kazforge.jsonapi.annotation.JsonApiId;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.JsonApiObject;
@@ -58,12 +59,14 @@ import tools.jackson.databind.json.JsonMapper;
   BootHttpTest.Commands.class,
   BootHttpTest.Ordinary.class,
   BootHttpTest.NullableResources.class,
-  BootHttpTest.ConcreteNullableGeneric.class
+  BootHttpTest.ConcreteNullableGeneric.class,
+  BootHttpTest.OwnerBoundController.class
 })
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class BootHttpTest {
   private static final String API = "application/vnd.api+json";
   private static final String JSON = "application/json";
+  private static final String RESOLVED_VALUE = "resolved";
   private static final String UUID_ID = "e22b7e03-1865-4a28-b47d-e599846e254c";
   private static final String PATCH =
       """
@@ -164,9 +167,51 @@ class BootHttpTest {
     var generic = exchange("GET", "/nullable-generic", "", API, API);
     assertEquals(200, generic.statusCode(), generic::body);
     assertEquals("boxes", body(generic).at("/data/type").asString());
-    assertEquals("resolved", body(generic).at("/data/attributes/value").asString());
+    assertEquals(RESOLVED_VALUE, body(generic).at("/data/attributes/value").asString());
     var genericAbsent = exchange("GET", "/nullable-generic-absent", "", API, API);
     assertTrue(body(genericAbsent).path("data").isNull());
+  }
+
+  @Test
+  void validatesInheritedNullableMutationEvenWithAbsentData() throws Exception {
+    var valid = exchange("POST", "/nullable-generic-absent?fields%5Bboxes%5D=value", "", API, API);
+    assertEquals(200, valid.statusCode(), valid::body);
+    assertTrue(body(valid).path("data").isNull());
+
+    var invalid = exchange("POST", "/nullable-generic-absent?fields%5Bboxes%5D=bad", "", API, API);
+    assertEquals(400, invalid.statusCode(), invalid::body);
+    var error = body(invalid).at("/errors/0");
+    assertEquals("INVALID_FIELDSET_FIELD", error.path("code").asString());
+    assertEquals("fields[boxes]", error.at("/source/parameter").asString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"/inherited-owner", "/explicit-owner"})
+  void validatesSelectedMutationWithParameterizedResourceOwner(String path) throws Exception {
+    var valid = exchange("POST", path + "?fields%5Bowned%5D=title", "", API, API);
+    assertEquals(200, valid.statusCode(), valid::body);
+    var data = body(valid).path("data");
+    var resource = data.isArray() ? data.path(0) : data;
+    assertEquals("owned", resource.path("type").asString());
+    assertEquals(RESOLVED_VALUE, resource.at("/attributes/title").asString());
+
+    var invalid = exchange("POST", path + "?fields%5Bowned%5D=unknown", "", API, API);
+    assertEquals(400, invalid.statusCode(), invalid::body);
+    var error = body(invalid).at("/errors/0");
+    assertEquals("INVALID_FIELDSET_FIELD", error.path("code").asString());
+    assertEquals("fields[owned]", error.at("/source/parameter").asString());
+  }
+
+  @Test
+  void resolvesTheGenericOwnerOfAnInheritedControllerMethod() throws Exception {
+    var valid = exchange("POST", "/owner-supertype?fields%5Bboxes%5D=value", "", API, API);
+    assertEquals(204, valid.statusCode(), valid::body);
+
+    var invalid = exchange("POST", "/owner-supertype?fields%5Bboxes%5D=unknown", "", API, API);
+    assertEquals(400, invalid.statusCode(), invalid::body);
+    var error = body(invalid).at("/errors/0");
+    assertEquals("INVALID_FIELDSET_FIELD", error.path("code").asString());
+    assertEquals("fields[boxes]", error.at("/source/parameter").asString());
   }
 
   @Test
@@ -176,10 +221,15 @@ class BootHttpTest {
       assertEquals(400, response.statusCode(), response::body);
       assertEquals("include", body(response).at("/errors/0/source/parameter").asString());
     }
-    // The controller has already accepted this create. Do not imply a retryable input error.
+  }
+
+  @Test
+  void rejectsDeniedCreateIncludeThroughBootAutoConfiguration() throws Exception {
     var mutation = exchange("POST", "/articles?include=author", PATCH, API, API);
-    assertEquals(500, mutation.statusCode(), mutation::body);
-    assertEquals("RESPONSE_SERIALIZATION_FAILED", body(mutation).at("/errors/0/code").asString());
+    assertEquals(400, mutation.statusCode(), mutation::body);
+    var error = body(mutation).at("/errors/0");
+    assertEquals("DENIED_RELATIONSHIP_INCLUDE", error.path("code").asString());
+    assertEquals("include", error.at("/source/parameter").asString());
   }
 
   @Test
@@ -464,9 +514,52 @@ class BootHttpTest {
       return JsonApiNullableResponse.of(new NullableBox<>("1", nullableValue()));
     }
 
-    @GetMapping("/nullable-generic-absent")
+    @RequestMapping(
+        path = "/nullable-generic-absent",
+        method = {RequestMethod.GET, RequestMethod.POST})
     JsonApiNullableResponse<NullableBox<T>> absent() {
       return JsonApiNullableResponse.of(null);
+    }
+
+    @PostMapping("/inherited-owner")
+    ResponseEntity<List<Owner<T>.Resource>> inheritedOwner() {
+      return ResponseEntity.ok(List.of(new Owner<>(nullableValue()).new Resource()));
+    }
+  }
+
+  public static class Owner<T> {
+    private final T title;
+
+    Owner(T title) {
+      this.title = title;
+    }
+
+    public class Base {
+      @PostMapping("/owner-supertype")
+      public ResponseEntity<NullableBox<T>> mutation() {
+        return ResponseEntity.noContent().build();
+      }
+    }
+
+    @JsonApiResource(type = "owned")
+    public class Resource {
+      @JsonApiId
+      public String getId() {
+        return "1";
+      }
+
+      @JsonApiAttribute
+      public String getTitle() {
+        return String.valueOf(title);
+      }
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class OwnerBoundController extends Owner<String>.Base {
+    OwnerBoundController() {
+      new Owner<String>(RESOLVED_VALUE).super();
     }
   }
 
@@ -475,7 +568,12 @@ class BootHttpTest {
   static class ConcreteNullableGeneric extends NullableGeneric<String> {
     @Override
     String nullableValue() {
-      return "resolved";
+      return RESOLVED_VALUE;
+    }
+
+    @PostMapping("/explicit-owner")
+    ResponseEntity<Owner<String>.Resource> explicitOwner() {
+      return ResponseEntity.ok(new Owner<>(RESOLVED_VALUE).new Resource());
     }
   }
 

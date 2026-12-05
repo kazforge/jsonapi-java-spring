@@ -8,31 +8,47 @@ import com.kazforge.jsonapi.api.*;
 import com.kazforge.jsonapi.core.model.*;
 import com.kazforge.jsonapi.core.validation.DocumentUsage;
 import com.kazforge.jsonapi.core.validation.EndpointIdentity;
+import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.core.validation.ValidationRuleCode;
 import com.kazforge.jsonapi.diagnostic.*;
 import com.kazforge.jsonapi.document.DocumentReadContext;
 import com.kazforge.jsonapi.document.PrimaryDataKind;
 import com.kazforge.jsonapi.mapping.MappedDocument;
+import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiDocumentResponseWriter;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageConverter;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResponse;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiToOneRelationship;
 import com.kazforge.jsonapi.spring.webmvc.media.*;
 import com.kazforge.jsonapi.spring.webmvc.request.*;
+import jakarta.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Proxy;
+import java.lang.reflect.Type;
 import java.util.*;
+import java.util.function.BiConsumer;
 import org.jspecify.annotations.NullMarked;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.TypeMismatchException;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.RequestEntity;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageConversionException;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.HttpMessageNotWritableException;
@@ -53,12 +69,13 @@ import org.springframework.web.server.ResponseStatusException;
 
 class JsonApiProtocolTest {
   private final RecordingRuntime runtime = new RecordingRuntime();
+  private final AdvancedController advanced = new AdvancedController(runtime);
   private MockMvc mvc;
 
   @BeforeEach
   void setup() {
     mvc =
-        MockMvcBuilders.standaloneSetup(new Controller(), new AdvancedController(runtime))
+        MockMvcBuilders.standaloneSetup(new Controller(), advanced)
             .addInterceptors(
                 new JsonApiMediaNegotiationInterceptor(), new JsonApiRequestContextInterceptor())
             .setCustomArgumentResolvers(new JsonApiRequestContextArgumentResolver())
@@ -90,6 +107,229 @@ class JsonApiProtocolTest {
     assertEquals("Invalid query parameter", error.title());
     assertEquals(parameter, error.source() == null ? null : error.source().parameter());
     assertNull(error.detail());
+  }
+
+  @Test
+  void validatesTheCompleteInheritedResourceTypeBeforeAConditionalBodylessResponse()
+      throws Exception {
+    var controller = new MutationController();
+    var configuredMvc =
+        mutationMvc(
+            controller,
+            (type, selection) -> {
+              var generic = assertInstanceOf(ParameterizedType.class, type);
+              assertEquals(Payload.class, generic.getRawType());
+              assertArrayEquals(new Type[] {String.class}, generic.getActualTypeArguments());
+              assertTrue(selection.includeRequested());
+              assertEquals(List.of(), selection.includePaths());
+              assertEquals(Map.of("payloads", List.of()), selection.fieldsets());
+            });
+    configuredMvc
+        .perform(post("/mutation").queryParam("include", "").queryParam("fields[payloads]", ""))
+        .andExpect(status().isNoContent());
+    assertEquals(1, controller.calls);
+  }
+
+  @Test
+  void retainsTheExactOwnerWhenProjectingAnInheritedCollectionResponse() throws Exception {
+    var controller = new MutationController();
+    Type expected = new ParameterizedTypeReference<Owner<String>.Resource>() {}.getType();
+    var configuredMvc =
+        mutationMvc(
+            controller,
+            (type, selection) -> {
+              assertEquals(expected, type);
+              assertEquals(type, expected);
+              assertEquals(expected.hashCode(), type.hashCode());
+            });
+    configuredMvc
+        .perform(post("/mutation/owned").queryParam("fields[owned]", "title"))
+        .andExpect(status().isNoContent())
+        .andExpect(header().string("X-Representation", "owned"));
+    assertEquals(1, controller.calls);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "INVALID_INCLUDE_PATH,include,unknown",
+    "INVALID_FIELDSET_FIELD,fields[payloads],unknown"
+  })
+  void preservesProvenSelectionDiagnosticsBeforeInvokingNullableMutation(
+      MappingDiagnostic diagnostic, String parameter, String value) throws Exception {
+    var controller = new MutationController();
+    var configuredMvc =
+        mutationMvc(
+            controller,
+            (type, selection) -> {
+              var resource = assertInstanceOf(ParameterizedType.class, type);
+              assertEquals(Payload.class, resource.getRawType());
+              assertArrayEquals(new Type[] {String.class}, resource.getActualTypeArguments());
+              throw JsonApiMappingException.forParameter(diagnostic, null, parameter, "private");
+            });
+    configuredMvc
+        .perform(
+            post("/mutation/nullable")
+                .queryParam("fields[unrelated]", "name")
+                .queryParam(parameter, value))
+        .andExpect(status().isBadRequest());
+    ErrorObject error = runtime.error();
+    assertEquals(diagnostic.name(), error.code());
+    var source = Objects.requireNonNull(error.source());
+    assertEquals(parameter, source.parameter());
+    assertNull(source.pointer());
+    assertNull(error.detail());
+    assertEquals(0, controller.calls);
+  }
+
+  @Test
+  void explicitMutationWriterKeepsItsOwnSelectionPolicy() throws Exception {
+    mvc.perform(post("/raw").queryParam("include", "author")).andExpect(status().isAccepted());
+    assertEquals("Advanced", runtime.error().title());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/raw-linkage",
+        "/raw-linkage/optional",
+        "/raw-linkage/entity",
+        "/raw-linkage/request-entity"
+      })
+  void explicitLinkageWriterStillRejectsIncludeWhenItsOptionalBodyWouldBindLinkage(String path)
+      throws Exception {
+    mvc.perform(post(path).queryParam("include", "author")).andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_INCLUDE_PATH", runtime.error().code());
+    assertEquals("include", Objects.requireNonNull(runtime.error().source()).parameter());
+    assertEquals(0, advanced.linkageCalls);
+
+    mvc.perform(post(path).queryParam("include", "")).andExpect(status().isAccepted());
+    assertEquals(1, advanced.linkageCalls);
+  }
+
+  @Test
+  void applicationOwnedToOneRelationshipChecksIncludeOnlyOnPatch() throws Exception {
+    mvc.perform(patch("/raw-linkage/one").queryParam("include", "author"))
+        .andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_INCLUDE_PATH", runtime.error().code());
+    assertEquals("include", Objects.requireNonNull(runtime.error().source()).parameter());
+    assertEquals(0, advanced.linkageCalls);
+
+    for (HttpMethod method : List.of(HttpMethod.POST, HttpMethod.DELETE)) {
+      mvc.perform(request(method, "/raw-linkage/one").queryParam("include", "author"))
+          .andExpect(status().isAccepted());
+      assertEquals("Advanced to-one linkage", runtime.error().title());
+    }
+    assertEquals(2, advanced.linkageCalls);
+  }
+
+  @Test
+  void refusesAmbiguousTypesBeforeUsingTheRuntime() throws Exception {
+    var controller = new MutationController();
+    var configuredMvc =
+        mutationMvc(controller, (type, selection) -> fail("No resource type is available"));
+    for (String path :
+        List.of(
+            "/mutation/unknown",
+            "/mutation/wildcard",
+            "/mutation/wildcard-owner",
+            "/mutation/async")) {
+      configuredMvc
+          .perform(post(path).queryParam("include", "author"))
+          .andExpect(status().isInternalServerError());
+      assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+      assertNull(runtime.error().source());
+    }
+    assertEquals(0, controller.calls);
+  }
+
+  @Test
+  void rejectsUnsupportedBodylessSelectionsAndKeepsEmptyInclude() throws Exception {
+    var controller = new MutationController();
+    var configuredMvc =
+        mutationMvc(controller, (type, selection) -> fail("Bodyless responses use no runtime"));
+    configuredMvc
+        .perform(
+            post("/mutation/bodyless")
+                .queryParam("include", "author")
+                .queryParam("fields[payloads]", ""))
+        .andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_INCLUDE_PATH", runtime.error().code());
+    assertEquals("include", Objects.requireNonNull(runtime.error().source()).parameter());
+    configuredMvc
+        .perform(post("/mutation/bodyless").queryParam("fields[payloads]", ""))
+        .andExpect(status().isBadRequest());
+    assertEquals("DISALLOWED_FIELD", runtime.error().code());
+    assertEquals("fields[payloads]", Objects.requireNonNull(runtime.error().source()).parameter());
+    assertEquals(0, controller.calls);
+    configuredMvc
+        .perform(post("/mutation/bodyless").queryParam("include", ""))
+        .andExpect(status().isNoContent());
+    assertEquals(1, controller.calls);
+  }
+
+  @Test
+  void rejectsUnconfiguredOrUnsupportedRuntimeAndUnprovenAttribution() throws Exception {
+    var controller = new MutationController();
+    var legacy =
+        MockMvcBuilders.standaloneSetup(controller)
+            .addInterceptors(new JsonApiRequestContextInterceptor())
+            .setHandlerExceptionResolvers(new JsonApiProtocolExceptionResolver(runtime))
+            .build();
+    legacy
+        .perform(post("/mutation").queryParam("include", "author"))
+        .andExpect(status().isInternalServerError());
+    assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+
+    List<RuntimeException> failures =
+        List.of(
+            new UnsupportedOperationException("private"),
+            JsonApiMappingException.forParameter(
+                MappingDiagnostic.INVALID_INCLUDE_PATH, null, "fields[payloads]", "private"),
+            JsonApiMappingException.forParameter(
+                MappingDiagnostic.INVALID_FIELDSET_FIELD, null, "fields[other]", "private"),
+            JsonApiMappingException.forParameter(
+                MappingDiagnostic.INCLUDED_RESOURCE_NOT_MATERIALIZED, null, "include", "private"),
+            JsonApiMappingException.withoutLocation(
+                MappingDiagnostic.INVALID_INCLUDE_PATH, null, "private"));
+    for (RuntimeException failure : failures) {
+      var configuredMvc =
+          mutationMvc(
+              controller,
+              (type, selection) -> {
+                throw failure;
+              });
+      configuredMvc
+          .perform(
+              post("/mutation").queryParam("include", "author").queryParam("fields[payloads]", ""))
+          .andExpect(status().isInternalServerError());
+      assertEquals("RESOURCE_BINDING_FAILED", runtime.error().code());
+      assertNull(runtime.error().source());
+      assertNull(runtime.error().detail());
+    }
+    assertEquals(0, controller.calls);
+  }
+
+  private MockMvc mutationMvc(
+      MutationController controller, BiConsumer<Type, RepresentationSelection> validate) {
+    var resourceRuntime =
+        new RecordingRuntime() {
+          @Override
+          public JsonApiResources resources() {
+            return (JsonApiResources)
+                Proxy.newProxyInstance(
+                    JsonApiResources.class.getClassLoader(),
+                    new Class<?>[] {JsonApiResources.class},
+                    (proxy, method, args) -> {
+                      assertEquals("validateRepresentation", method.getName());
+                      validate.accept((Type) args[0], (RepresentationSelection) args[1]);
+                      return null;
+                    });
+          }
+        };
+    return MockMvcBuilders.standaloneSetup(controller)
+        .addInterceptors(new JsonApiRequestContextInterceptor(resourceRuntime))
+        .setHandlerExceptionResolvers(new JsonApiProtocolExceptionResolver(runtime))
+        .build();
   }
 
   @Test
@@ -570,17 +810,68 @@ class JsonApiProtocolTest {
   @RestController
   static class AdvancedController {
     private final JsonApiDocumentResponseWriter writer;
+    int linkageCalls;
 
     AdvancedController(JsonApi runtime) {
       writer = new JsonApiDocumentResponseWriter(runtime);
     }
 
-    @GetMapping("/raw")
-    public void raw(
-        JsonApiRequestContext context, jakarta.servlet.http.HttpServletResponse response)
+    @RequestMapping(
+        path = "/raw",
+        method = {RequestMethod.GET, RequestMethod.POST})
+    public void raw(JsonApiRequestContext context, HttpServletResponse response)
         throws IOException {
       assertTrue(context.representationSelection().includeRequested());
       writer.write(JsonApiDocument.withError(ErrorObject.ofTitle("Advanced")), 202, response);
+    }
+
+    @PostMapping("/raw-linkage")
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    public void rawLinkage(
+        @RequestBody(required = false) @Nullable List<ResourceIdentifier> body,
+        HttpServletResponse response)
+        throws IOException {
+      writeLinkage(response, "Advanced linkage");
+    }
+
+    @PostMapping("/raw-linkage/optional")
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    public void optionalLinkage(
+        @RequestBody Optional<List<ResourceIdentifier>> body, HttpServletResponse response)
+        throws IOException {
+      writeLinkage(response, "Advanced optional linkage");
+    }
+
+    @PostMapping("/raw-linkage/entity")
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    public void entityLinkage(
+        HttpEntity<List<ResourceIdentifier>> body, HttpServletResponse response)
+        throws IOException {
+      writeLinkage(response, "Advanced entity linkage");
+    }
+
+    @PostMapping("/raw-linkage/request-entity")
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    public void requestEntityLinkage(
+        RequestEntity<List<ResourceIdentifier>> body, HttpServletResponse response)
+        throws IOException {
+      writeLinkage(response, "Advanced request entity linkage");
+    }
+
+    @RequestMapping(
+        path = "/raw-linkage/one",
+        method = {RequestMethod.POST, RequestMethod.PATCH, RequestMethod.DELETE})
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    public void oneLinkage(
+        @RequestBody(required = false) @Nullable JsonApiToOneRelationship body,
+        HttpServletResponse response)
+        throws IOException {
+      writeLinkage(response, "Advanced to-one linkage");
+    }
+
+    private void writeLinkage(HttpServletResponse response, String title) throws IOException {
+      linkageCalls++;
+      writer.write(JsonApiDocument.withError(ErrorObject.ofTitle(title)), 202, response);
     }
 
     @GetMapping("/async")
@@ -628,6 +919,72 @@ class JsonApiProtocolTest {
   }
 
   interface UnsupportedId {}
+
+  record Payload<T>(T value) {}
+
+  static class Owner<T> {
+    class Resource {
+      Owner<T> owner() {
+        return Owner.this;
+      }
+    }
+  }
+
+  abstract static class GenericMutation<T> {
+    int calls;
+
+    @PostMapping("/mutation")
+    ResponseEntity<JsonApiResponse<List<Payload<T>>>> selected() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mutation/owned")
+    ResponseEntity<JsonApiResponse<List<Owner<T>.Resource>>> owned() {
+      calls++;
+      return ResponseEntity.noContent().header("X-Representation", "owned").build();
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class MutationController extends GenericMutation<String> {
+    @PostMapping("/mutation/nullable")
+    JsonApiNullableResponse<Payload<String>> nullable() {
+      calls++;
+      return JsonApiNullableResponse.of(null);
+    }
+
+    @PostMapping("/mutation/bodyless")
+    ResponseEntity<Void> bodyless() {
+      calls++;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PostMapping("/mutation/unknown")
+    ResponseEntity<Object> unknown() {
+      calls++;
+      return ResponseEntity.ok(new Payload<>("unknown"));
+    }
+
+    @PostMapping("/mutation/wildcard")
+    ResponseEntity<List<? extends Payload<String>>> wildcard() {
+      calls++;
+      return ResponseEntity.ok(List.of(new Payload<>("wildcard")));
+    }
+
+    @PostMapping("/mutation/wildcard-owner")
+    ResponseEntity<Owner<? extends CharSequence>.Resource> wildcardOwner() {
+      calls++;
+      return ResponseEntity.accepted().build();
+    }
+
+    @PostMapping("/mutation/async")
+    java.util.concurrent.Callable<Payload<String>> asyncMutation() {
+      calls++;
+      return () -> new Payload<>("unexpected");
+    }
+  }
 
   @Retention(RetentionPolicy.RUNTIME)
   @ResponseStatus(code = HttpStatus.GONE, reason = "private reason")
