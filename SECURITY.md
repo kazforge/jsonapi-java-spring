@@ -6,7 +6,8 @@ Use [GitHub's private vulnerability report](https://github.com/kazforge/jsonapi-
 
 ## Supported versions
 
-Include the exact Spring adapter version in your report. If possible, check the latest published release too. The [compatibility table](docs/site/index.md#compatibility) lists the minimum supported dependencies, not a promise of security fixes for those dependencies.
+Security fixes target current `main` and the latest published release, when available.
+Older releases are not supported.
 
 ## Disclosure
 

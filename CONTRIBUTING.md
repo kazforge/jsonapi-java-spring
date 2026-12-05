@@ -19,11 +19,11 @@ For changes to MVC wiring or Spring dependencies, also run the current-version l
 ./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build -PspringTestVersion=current
 ```
 
-For Markdown-only changes, check headings, links, and examples. All applicable CI checks must pass. The local build needs no Sonar token.
+For Markdown-only changes, check headings, links, and examples. All applicable CI checks must pass.
 
 ## Open a pull request
 
-Target `main`. Keep the change focused, add tests where they matter, and say what you checked. Use [Conventional Commits](docs/adr/0006-independent-spring-release-lifecycle.md#decision) for PR titles and commit messages.
+Target `main`. Keep the change focused, add tests where they matter, and say what you checked. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/#specification) for PR titles and commit messages.
 
 Use `fix` for Renovate vulnerability-alert updates so they trigger a patch release and appear in the release notes.
 
