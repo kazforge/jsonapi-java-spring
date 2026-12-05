@@ -98,7 +98,7 @@ public class ConsumerConfiguration implements WebMvcConfigurer {
   @Override
   public void addInterceptors(InterceptorRegistry registry) {
     registry.addInterceptor(new JsonApiMediaNegotiationInterceptor());
-    registry.addInterceptor(new JsonApiRequestContextInterceptor());
+    registry.addInterceptor(new JsonApiRequestContextInterceptor(runtime));
   }
 
   @Override

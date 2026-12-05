@@ -7,14 +7,13 @@ import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.diagnostic.JsonApiDocumentReadException;
 import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
-import com.kazforge.jsonapi.query.JsonApiQueryException;
-import com.kazforge.jsonapi.query.QueryDiagnostic;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
+import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
+import com.kazforge.jsonapi.spring.webmvc.internal.MutationRepresentation;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Objects;
@@ -22,7 +21,6 @@ import org.jspecify.annotations.Nullable;
 import org.springframework.core.GenericTypeResolver;
 import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpInputMessage;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpOutputMessage;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
@@ -86,20 +84,13 @@ public final class JsonApiRelationshipHttpMessageConverter
       throw new HttpMessageConversionException("No JSON:API relationship request context");
     }
     Type target = resolve(type, contextClass);
-    boolean one = target == JsonApiToOneRelationship.class;
-    boolean many = isIdentifierList(target);
-    boolean patch = HttpMethod.PATCH.equals(context.method());
-    if (!(one && patch)
-        && !(many
-            && (patch
-                || HttpMethod.POST.equals(context.method())
-                || HttpMethod.DELETE.equals(context.method())))) {
+    if (!LinkageBody.supports(context.method(), target)) {
       throw new HttpMessageConversionException(
           "Relationship request requires to-one PATCH or to-many PATCH/POST/DELETE");
     }
-    requireLinkageSelection(context);
+    MutationRepresentation.requireLinkageSelection(context.representationSelection());
     try {
-      return one
+      return target == JsonApiToOneRelationship.class
           ? new JsonApiToOneRelationship(runtime.relationships().readToOne(input.getBody()))
           : runtime.relationships().readToMany(input.getBody());
     } catch (JsonApiDocumentReadException failure) {
@@ -163,7 +154,7 @@ public final class JsonApiRelationshipHttpMessageConverter
     if (response != null && (response.isCommitted() || response.getStatus() == 204)) {
       return;
     }
-    requireLinkageSelection(context);
+    MutationRepresentation.requireLinkageSelection(context.representationSelection());
     ByteArrayOutputStream serialized = new ByteArrayOutputStream();
     try {
       switch (body) {
@@ -171,7 +162,7 @@ public final class JsonApiRelationshipHttpMessageConverter
             runtime.relationships().writeToOne(identifier, serialized);
         case ResourceIdentifier identifier ->
             runtime.relationships().writeToOne(identifier, serialized);
-        case List<?> values when isIdentifierList(type) -> {
+        case List<?> values when LinkageBody.isIdentifierList(type) -> {
           // Check every element before delegating; invalid server values are not input errors.
           List<ResourceIdentifier> identifiers =
               values.stream().map(ResourceIdentifier.class::cast).toList();
@@ -188,21 +179,6 @@ public final class JsonApiRelationshipHttpMessageConverter
           "Could not serialize JSON:API relationship response", failure);
     }
     JsonApiBodyWriter.write(serialized, output, response);
-  }
-
-  private static void requireLinkageSelection(JsonApiRequestContext context) {
-    if (!context.representationSelection().includePaths().isEmpty()) {
-      throw new JsonApiQueryException(
-          QueryDiagnostic.DISALLOWED_INCLUDE_PATH,
-          "include",
-          "Conventional relationship binding does not support included resources");
-    }
-  }
-
-  private static boolean isIdentifierList(@Nullable Type type) {
-    return type instanceof ParameterizedType parameterized
-        && parameterized.getRawType() == List.class
-        && parameterized.getActualTypeArguments()[0] == ResourceIdentifier.class;
   }
 
   private static boolean isApplicationBody(@Nullable Type type) {

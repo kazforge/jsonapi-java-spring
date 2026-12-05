@@ -12,8 +12,11 @@ import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
 import com.kazforge.jsonapi.example.boot.ArticleApplication;
 import com.kazforge.jsonapi.example.boot.Articles;
+import com.kazforge.jsonapi.example.boot.Articles.Article;
 import com.kazforge.jsonapi.example.boot.Articles.Person;
 import com.kazforge.jsonapi.mapping.ResourceReference;
+import com.kazforge.jsonapi.representation.FieldAllowance;
+import com.kazforge.jsonapi.representation.FieldPolicy;
 import com.kazforge.jsonapi.representation.IncludePolicy;
 import com.kazforge.jsonapi.representation.RelationshipAllowance;
 import com.kazforge.jsonapi.representation.RepresentationPolicy;
@@ -25,9 +28,14 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -44,6 +52,8 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.WebApplicationContext;
@@ -62,8 +72,13 @@ import tools.jackson.databind.json.JsonMapper;
 })
 class ApplicationPolicyTest {
   private static final String API = "application/vnd.api+json";
+  private static final String CREATE =
+      """
+      {"data":{"type":"articles","id":"new","attributes":{"title":"Saved"}}}
+      """;
   @Autowired WebApplicationContext context;
   @Autowired JsonMapper mapper;
+  @Autowired TypedRepresentations representations;
   private MockMvc mvc;
 
   @BeforeEach
@@ -140,6 +155,72 @@ class ApplicationPolicyTest {
     assertEquals("include", error.at("/source/parameter").asString());
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "unknown,,INVALID_INCLUDE_PATH,include",
+    "author.name,,INCLUDE_DEPTH_EXCEEDED,include",
+    "author,missing,INVALID_FIELDSET_FIELD,fields[people]",
+    "author,name,DENIED_FIELDSET_FIELD,fields[people]"
+  })
+  void rejectsInvalidCreateSelectionBeforeControllerOrStore(
+      String include, String personField, String code, String parameter) throws Exception {
+    int controllerCalls = representations.createCalls;
+    int storeCalls = representations.store.calls;
+    var before = Map.copyOf(representations.store.titles);
+    var request =
+        post("/typed/articles")
+            .contentType(API)
+            .content(CREATE)
+            .queryParam("include", include)
+            .queryParam("fields[articles]", "author");
+    if (personField != null) {
+      request.queryParam("fields[people]", personField);
+    }
+    var result =
+        mvc.perform(request)
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentType(API))
+            .andReturn();
+    var document = mapper.readTree(result.getResponse().getContentAsByteArray());
+    var error = document.at("/errors/0");
+    assertEquals(code, error.path("code").asString());
+    assertEquals(parameter, error.at("/source/parameter").asString());
+    assertFalse(error.path("source").has("pointer"));
+    assertFalse(document.has("data"));
+    assertEquals(controllerCalls, representations.createCalls);
+    assertEquals(storeCalls, representations.store.calls);
+    assertEquals(before, representations.store.titles);
+  }
+
+  @Test
+  void validCreateSelectionStillUsesBufferedServerErrorForUnmaterializedReference()
+      throws Exception {
+    int controllerCalls = representations.createCalls;
+    int storeCalls = representations.store.calls;
+    var result =
+        mvc.perform(
+                post("/typed/articles")
+                    .contentType(API)
+                    .content(CREATE)
+                    .queryParam("include", "author"))
+            .andExpect(status().isInternalServerError())
+            .andExpect(content().contentType(API))
+            .andExpect(
+                content()
+                    .string(
+                        """
+                        {"errors":[{"status":"500","code":"RESPONSE_SERIALIZATION_FAILED","title":"Internal Server Error"}]}\
+                        """))
+            .andReturn();
+    var failure =
+        assertInstanceOf(HttpMessageNotWritableException.class, result.getResolvedException());
+    var mapping = assertInstanceOf(JsonApiMappingException.class, failure.getCause());
+    assertEquals(MappingDiagnostic.INCLUDED_RESOURCE_NOT_MATERIALIZED, mapping.diagnostic());
+    assertEquals(controllerCalls + 1, representations.createCalls);
+    assertEquals(storeCalls + 1, representations.store.calls);
+    assertEquals("Saved", representations.store.titles.get("new"));
+  }
+
   @Test
   void customValidatorAndApplicationAdviceHandleOnlySuppliedInvalidValues() throws Exception {
     String data =
@@ -210,7 +291,9 @@ class ApplicationPolicyTest {
     RepresentationPolicy representation() {
       return RepresentationPolicy.defaults()
           .withIncludePolicy(
-              IncludePolicy.allowing(Set.of(RelationshipAllowance.of("articles", "author"))));
+              IncludePolicy.allowing(Set.of(RelationshipAllowance.of("articles", "author"))))
+          .withMaxIncludeDepth(1)
+          .withFieldPolicy(FieldPolicy.allowing(Set.of(FieldAllowance.of("articles", "author"))));
     }
 
     @Bean
@@ -226,6 +309,17 @@ class ApplicationPolicyTest {
   @RestController
   @JsonApiEndpoint
   static class TypedRepresentations {
+    final MutationStore store = new MutationStore();
+    int createCalls;
+
+    @PostMapping("/typed/articles")
+    ResponseEntity<TypedArticle> create(@RequestBody Article input) {
+      createCalls++;
+      var id = Objects.requireNonNull(input.id());
+      store.save(id, Objects.requireNonNull(input.title()));
+      return ResponseEntity.ok(new TypedArticle(id, ResourceReference.ofId("7")));
+    }
+
     @GetMapping("/typed/articles/{id}")
     TypedArticle get(@PathVariable("id") String id) {
       return new TypedArticle(
@@ -233,6 +327,16 @@ class ApplicationPolicyTest {
           "materialized".equals(id)
               ? ResourceReference.ofResource(new Person("7", "Ada"))
               : ResourceReference.ofId("7"));
+    }
+  }
+
+  static class MutationStore {
+    final Map<String, String> titles = new HashMap<>(Map.of("existing", "Original"));
+    int calls;
+
+    void save(String id, String title) {
+      calls++;
+      titles.put(id, title);
     }
   }
 
