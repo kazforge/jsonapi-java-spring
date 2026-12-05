@@ -1,48 +1,27 @@
 # jsonapi-java-spring
 
-The Spring MVC companion to [jsonapi-java](https://github.com/kazforge/jsonapi-java) targets Core
-**0.9.0** and publishes two artifacts on Maven Central:
+Serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from Spring MVC controllers on Java 21 or later. Annotate an endpoint with `@JsonApiEndpoint` to use the adapter. Other controllers keep their usual Spring MVC behavior.
 
-- **`jsonapi-java-spring-boot-starter`** — Recommended for Spring Boot **4.1.x** (minimum **4.1.2**)
-  servlet MVC applications. Configures the adapter, Jackson 3 runtime, and PATCH validation.
-- **`jsonapi-java-spring-webmvc`** — Jackson-neutral HTTP adapter for standalone Spring Framework
-  **7.0.x** (minimum **7.0.9**) servlet MVC applications. Supply a `JsonApi` runtime and register
-  the adapter in your MVC configuration.
+## Get started
 
-Applications retain ownership of controllers, persistence, authorization, query execution, and
-representation policy. Unannotated Spring MVC endpoints keep their ordinary behavior.
+Choose an artifact from Maven Central under `com.kazforge`:
 
-## Documentation
+| Artifact | When to use it |
+| --- | --- |
+| `jsonapi-java-spring-boot-starter` | Spring Boot servlet MVC. The starter configures the adapter and Jackson 3 runtime. |
+| `jsonapi-java-spring-webmvc` | Standalone Spring MVC. Supply a [jsonapi-java](https://github.com/kazforge/jsonapi-java) runtime and register the MVC adapter. |
 
-The [release-owned Spring WebMVC guide](docs/site/index.md) covers compatibility, Spring Boot and
-standalone WebMVC setup, and endpoint usage. Released versions are published to the
-[JSON:API for Java documentation portal](https://jsonapi.kazforge.com/) from verified software
-release tags, not from `main`.
+[Build your first endpoint](docs/site/getting-started.md) · [Compatibility](docs/site/index.md#compatibility-compatibility) · [Released guides](https://jsonapi.kazforge.com/)
 
-See [repository architecture and decisions](docs/README.md) and
-[release readiness](docs/release.md).
+## Examples
 
-Two non-published consumer examples exercise real-runtime HTTP integration against published Core
-0.9.0:
+- [Spring Boot](examples/boot-webmvc/): a runnable application using the starter.
+- [Standalone WebMVC](examples/jackson3-webmvc/README.md): explicit MVC and Jackson 3 setup.
 
-- [`examples/boot-webmvc`](examples/boot-webmvc) — Runnable Spring Boot application and embedded
-  HTTP integration tests using `jsonapi-java-spring-boot-starter`.
-- [`examples/jackson3-webmvc`](examples/jackson3-webmvc/README.md) — Explicit standalone
-  `WebMvcConfigurer` wiring and MockMvc integration tests using `jsonapi-java-spring-webmvc` and
-  `jsonapi-java-jackson3`.
+## Contribute
 
-## Development
+[Build and contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md) · [Maintainer docs](docs/README.md)
 
-Install JDK 21 and use the committed wrapper:
+## License
 
-```shell
-./gradlew clean build
-./gradlew spotlessApply
-./gradlew spotlessCheck
-```
-
-`build` includes formatting checks and validation of the reusable build conventions. See
-[CONTRIBUTING.md](CONTRIBUTING.md) for the module quality policy and
-[docs/security.md](docs/security.md) for vulnerability triage and merge protection.
-
-Licensed under [Apache-2.0](LICENSE).
+[Apache License 2.0](LICENSE).

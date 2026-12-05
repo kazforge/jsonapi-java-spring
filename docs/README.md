@@ -1,7 +1,9 @@
 # Repository documentation
 
-- [Architecture](architecture.md) — repository structure and dependency boundaries.
-- [Architecture decision records](adr/README.md) — decisions and rationale.
-- [Contributing](../CONTRIBUTING.md) — development and quality checks.
-- [Release readiness](release.md) — verified consumer baseline and independent Spring release checks.
-- [jsonapi-java guide](https://jsonapi.kazforge.com/) — framework-neutral JSON:API concepts and behavior.
+- [Architecture](architecture.md): module boundaries, request handling, and compatibility.
+- [Architecture decisions](adr/README.md): why the repository works this way.
+- [Contributing](../CONTRIBUTING.md): setup and checks for changes.
+- [Release lifecycle](release.md): versioning, publication, and recovery.
+- [Security checks](security.md): maintainer triage and merge protection.
+
+For installation and endpoint examples, use the [Spring guide](site/index.md).
