@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/kazforge/jsonapi-java-spring/compare/v0.11.0...v0.11.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **webmvc:** validate representation before mutations ([00b13ad](https://github.com/kazforge/jsonapi-java-spring/commit/00b13ad50b8edb1eb731dfa656e73f3308fcbd6b))
+
 ## [0.11.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.10.0...v0.11.0) (2026-12-04)
 
 
