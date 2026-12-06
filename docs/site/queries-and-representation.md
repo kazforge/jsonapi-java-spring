@@ -134,115 +134,97 @@ handler parameter (see [Configuration](configuration.md#inspecting-request-conte
 
 ## Include related resources {#include-related-resources}
 
-Core's default `RepresentationPolicy` uses `IncludePolicy.denyAll()`. Even when an `Article` carries
-a non-null `Person("7", "Ada")`, the default runtime writes only the relationship linkage
-(`"type": "people", "id": "7"`) and rejects `?include=author`. The library never automatically
-enables all-relationship include traversal or loads entities from a database.
+By default, Core uses `IncludePolicy.denyAll()`. An article can link to its author by type and ID,
+but a request for `include=author` fails until you allow that relationship.
 
-To permit `?include=author` on `articles`, configure a `RepresentationPolicy` with an explicit
-`IncludePolicy`:
+Add this bean to your [Spring configuration](getting-started.md#configure-the-application)
+to allow clients to include an article's author:
 
-=== "Spring Boot"
+```java
+import com.kazforge.jsonapi.representation.IncludePolicy;
+import com.kazforge.jsonapi.representation.RelationshipAllowance;
+import com.kazforge.jsonapi.representation.RepresentationPolicy;
+import java.util.Set;
+import org.springframework.context.annotation.Bean;
 
-    Expose a `RepresentationPolicy` bean. `JsonApiWebMvcAutoConfiguration` automatically applies it
-    when building the default `JsonApi` runtime from Boot's `JsonMapper`:
-
-    ```java
-    import com.kazforge.jsonapi.representation.IncludePolicy;
-    import com.kazforge.jsonapi.representation.RelationshipAllowance;
-    import com.kazforge.jsonapi.representation.RepresentationPolicy;
-    import java.util.Set;
-    import org.springframework.context.annotation.Bean;
-    import org.springframework.context.annotation.Configuration;
-
-    @Configuration(proxyBeanMethods = false)
-    public class JsonApiPolicyConfig {
-        @Bean
-        public RepresentationPolicy representationPolicy() {
-            return RepresentationPolicy.defaults()
-                .withIncludePolicy(IncludePolicy.allowing(Set.of(
-                    RelationshipAllowance.of("articles", "author"))));
-        }
-    }
-    ```
-
-=== "Standalone WebMVC"
-
-    Pass the `RepresentationPolicy` to `JsonApiJackson3.builder(mapper)` when creating your
-    `JsonApi` bean:
-
-    ```java
-    @Bean
-    public static JsonApi jsonApi() {
-        var policy = RepresentationPolicy.defaults()
-            .withIncludePolicy(IncludePolicy.allowing(Set.of(
-                RelationshipAllowance.of("articles", "author"))));
-        return JsonApiJackson3.builder(JsonMapper.builder().build())
-            .representationPolicy(policy)
-            .build();
-    }
-    ```
-
-Now consider a request that combines filtering, pagination, `include=author`, and sparse fieldsets
-(`fields[articles]` and `fields[people]`):
-
-```http
-GET /articles?filter[status]=PUBLISHED&page[number]=1&page[size]=20&include=author&fields[articles]=title,author&fields[people]=name
-Accept: application/vnd.api+json
-```
-
-When `articleService.search(query)` loads the authorized `Person("7", "Ada")` on each returned
-`Article`, `JsonApiResourceHttpMessageConverter` automatically passes the request's
-`RepresentationSelection` to Core's writer and produces the compound document:
-
-```json
-{
-  "data": [
-    {
-      "type": "articles",
-      "id": "42",
-      "attributes": {
-        "title": "Working with JSON:API"
-      },
-      "relationships": {
-        "author": {
-          "data": {
-            "type": "people",
-            "id": "7"
-          }
-        }
-      }
-    }
-  ],
-  "included": [
-    {
-      "type": "people",
-      "id": "7",
-      "attributes": {
-        "name": "Ada"
-      }
-    }
-  ]
+@Bean
+public static RepresentationPolicy representationPolicy() {
+    return RepresentationPolicy.defaults()
+        .withIncludePolicy(IncludePolicy.allowing(Set.of(
+            RelationshipAllowance.of("articles", "author"))));
 }
 ```
 
-Sparse fieldsets control serialized fields, not database projections.
-There is no manual serialization step in the controller. The same selection rules apply to
-`JsonApiNullableResponse<T>`: for an absent single resource, an explicit permitted include still
-produces `"included":[]`, while unknown or denied paths keep the same diagnostics. See Core's
-[Query and representation guide](https://jsonapi.kazforge.com/core/0.9.0/query-and-representation/)
-and [Representation policy configuration](https://jsonapi.kazforge.com/core/0.9.0/configuration/#representation-policy)
-for multi-hop includes, `FieldPolicy`, and traversal depth and count limits.
+**Spring Boot** applies the bean when it builds the default `JsonApi` runtime.
+
+**Standalone WebMVC** can inject the same bean into the runtime factory. Use this runtime for
+both the request-context interceptor and the resource converter.
+
+```java
+@Bean
+public static JsonApi jsonApi(RepresentationPolicy policy) {
+    return JsonApiJackson3.builder(JsonMapper.builder().build())
+        .representationPolicy(policy)
+        .build();
+}
+```
+
+With the policy in place, request the article title, its author linkage, and the author resource:
+
+```sh
+curl -H 'Accept: application/vnd.api+json' \
+  'http://localhost:8080/articles?include=author&fields%5Barticles%5D=title,author'
+```
+
+The `search` handler above can read the selection from `query.requested().selection()`.
+Your service decides which articles the caller may see and loads the author data it can disclose.
+Suppose it returns article 42, titled “News”, with `new Person("7", "Ada")` as its author.
+
+Spring passes the request's `RepresentationSelection` and the returned articles to Core.
+Core applies `fields[articles]=title,author` to each article and writes the author requested
+by `include=author` in the top-level `included` array:
+
+```json
+{
+  "data": [{
+    "type": "articles",
+    "id": "42",
+    "attributes": {"title": "News"},
+    "relationships": {"author": {"data": {"type": "people", "id": "7"}}}
+  }],
+  "included": [{
+    "type": "people",
+    "id": "7",
+    "attributes": {"name": "Ada"}
+  }]
+}
+```
+
+The fieldset controls what Core writes. Your service chooses the database projection and fetches
+related values. For a `JsonApiNullableResponse<T>` with no resource, a permitted explicit include
+produces `"included": []`. See JSON:API 1.1 on
+[including related resources](https://jsonapi.org/format/1.1/#fetching-includes) and
+[sparse fieldsets](https://jsonapi.org/format/1.1/#fetching-sparse-fieldsets), and Core's
+[query guide](https://jsonapi.kazforge.com/core/0.10.0/query-and-representation/) and
+[representation policy options](https://jsonapi.kazforge.com/core/0.10.0/configuration/#representation-policy).
 
 ## Read-time vs. write-time `include` errors {#read-time-vs-write-time-include-errors}
 
-Core evaluates `include` paths against `RepresentationPolicy` when serializing the response DTO:
+On a resource `GET` or `HEAD`, an unknown or denied include path produces HTTP 400 with
+`DISALLOWED_INCLUDE_PATH` and `source.parameter` set to `include`.
 
-- **Resource `GET` and `HEAD`:** An unknown or disallowed `include` path produces `400 Bad Request`
-  with code `DISALLOWED_INCLUDE_PATH` and `source.parameter: "include"`.
-- **Resource `POST` and `PATCH`:** The same failure produces `500 Internal Server Error`
-  (`RESPONSE_SERIALIZATION_FAILED`): the mutation may already have succeeded. If an include
-  restriction should prevent the mutation, check the query before changing state.
+On a typed resource `POST` or `PATCH`, Spring checks the selection against the declared response
+resource type before binding arguments or calling the handler. An unknown path gives
+`INVALID_INCLUDE_PATH`; a denied one gives `DENIED_RELATIONSHIP_INCLUDE`. Both return HTTP 400
+and identify `include`. An invalid or denied field identifies the decoded parameter, such as
+`fields[articles]`. See [representation selection on mutations](validation-and-errors.md#representation-selection-on-mutations)
+for supported return types, bodyless responses, and handlers that manage their own selection.
 
-**Next:** Continue to [Relationship linkage](relationships.md) to expose dedicated to-one and
-to-many `/relationships/...` endpoints.
+A permitted path can still fail when Core writes the response. If the handler returns only an
+identity reference for the requested author, Core cannot write the included person. The response
+is HTTP 500 with `RESPONSE_SERIALIZATION_FAILED`, and a mutation may already have succeeded.
+
+On conventional [relationship linkage](relationships.md) endpoints, a nonempty `include` produces
+HTTP 400 with `DISALLOWED_INCLUDE_PATH` before a `POST`, `PATCH`, or `DELETE` handler runs.
+On a read, the converter checks `include` when it writes a linkage document. A bodyless `GET`
+that returns HTTP 204 skips this check.
