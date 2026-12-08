@@ -6,8 +6,11 @@ are recorded in [ADR 0006](adr/0006-independent-spring-release-lifecycle.md).
 ## Release flow
 
 1. The [Release workflow](../.github/workflows/release.yml) runs on main.
-   release-please maintains a release PR with the root version, manifest and changelog,
-   starting at 0.1.0. Review these together and require green minimum/current CI and Sonar.
+   release-please maintains a release PR with the root version, manifest and changelog
+   and updates the Spring versions in the installation guide. To request a specific version,
+   keep `Release-As: <version>` on its own line in the squash commit body on main.
+   This opens a release PR without publishing artifacts. Review the generated version changes
+   and release notes, and require green minimum/current CI and Sonar.
 2. Merge the release PR only when product readiness and documentation are approved.
    This creates the `v<version>` tag and GitHub Release.
 3. The publish job checks out that tag, builds and signs publications, attests primary
@@ -26,8 +29,10 @@ both as the supported minimum and the declared WebMVC API dependency. See
 Before announcing availability, verify Central publication, signatures and GitHub
 attestations for both artifacts, then test two clean external consumers using only Central:
 a Boot app with the starter and a standalone MVC app with its chosen runtime.
-Stage the versioned starter setup guide in the release PR. A GitHub Release or successful
-upload alone does not confirm Central availability.
+When the Core baseline changes, update the public guide's compatibility table, dependency
+examples, and versioned Core links in the same release PR. Release Please updates Spring versions,
+not Core versions or links.
+A GitHub Release or successful upload alone does not confirm Central availability.
 
 ## Recovery
 

@@ -114,7 +114,7 @@ The adapter leaves committed output alone and never retries transport I/O.
 ## Compatibility
 
 The adapter compiles against its published minimum of Spring Framework 7.0.9 on the 7.0.x
-line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 0.10.0. The starter
+line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 1.0.0. The starter
 supports Boot 4.1.x from 4.1.2 and uses Boot's managed Jackson version. The two modules
 publish together, independently of Core. Both examples remain unpublished.
 [Framework policy](adr/0003-spring-framework-compatibility-policy.md) · [Release lifecycle](adr/0006-independent-spring-release-lifecycle.md)
