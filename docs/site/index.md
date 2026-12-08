@@ -14,9 +14,9 @@ Other endpoints keep their usual Spring MVC behavior.
 
 <!-- x-release-please-start-version -->
 
-Current release: **[0.11.1][current-release]**.
+Current release: **[1.0.0][current-release]**.
 
-[current-release]: https://github.com/kazforge/jsonapi-java-spring/releases/tag/v0.11.1
+[current-release]: https://github.com/kazforge/jsonapi-java-spring/releases/tag/v1.0.0
 
 <!-- x-release-please-end -->
 

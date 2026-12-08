@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.0.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.11.1...v1.0.0) (2026-12-08)
+
+
+### Chores
+
+* **release:** prepare Spring 1.0.0 ([e855eb2](https://github.com/kazforge/jsonapi-java-spring/commit/e855eb2286d0936654c9f44ec2a0944a94398dd7))
+
 ## [0.11.1](https://github.com/kazforge/jsonapi-java-spring/compare/v0.11.0...v0.11.1) (2026-12-06)
 
 
