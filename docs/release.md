@@ -8,9 +8,9 @@ are recorded in [ADR 0006](adr/0006-independent-spring-release-lifecycle.md).
 1. The [Release workflow](../.github/workflows/release.yml) runs on main.
    release-please maintains a release PR with the root version, manifest and changelog
    and updates the Spring versions in the installation guide. To request a specific version,
-   put `Release-As: <version>` on its own line in the preparation commit body. This prepares
-   a release PR; it does not publish artifacts. Review the generated version changes and
-   release notes, and require green minimum/current CI and Sonar.
+   keep `Release-As: <version>` on its own line in the squash commit body on main.
+   This opens a release PR without publishing artifacts. Review the generated version changes
+   and release notes, and require green minimum/current CI and Sonar.
 2. Merge the release PR only when product readiness and documentation are approved.
    This creates the `v<version>` tag and GitHub Release.
 3. The publish job checks out that tag, builds and signs publications, attests primary
@@ -29,7 +29,7 @@ both as the supported minimum and the declared WebMVC API dependency. See
 Before announcing availability, verify Central publication, signatures and GitHub
 attestations for both artifacts, then test two clean external consumers using only Central:
 a Boot app with the starter and a standalone MVC app with its chosen runtime.
-Stage the versioned starter setup guide in the release PR. A GitHub Release or successful
+Update the public guide's Core baseline and examples in the release PR that ships that baseline. A GitHub Release or successful
 upload alone does not confirm Central availability.
 
 ## Recovery

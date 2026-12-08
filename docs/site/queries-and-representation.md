@@ -205,8 +205,8 @@ related values. For a `JsonApiNullableResponse<T>` with no resource, a permitted
 produces `"included": []`. See JSON:API 1.1 on
 [including related resources](https://jsonapi.org/format/1.1/#fetching-includes) and
 [sparse fieldsets](https://jsonapi.org/format/1.1/#fetching-sparse-fieldsets), and Core's
-[query guide](https://jsonapi.kazforge.com/core/1.0.0/query-and-representation/) and
-[representation policy options](https://jsonapi.kazforge.com/core/1.0.0/configuration/#representation-policy).
+[query guide](https://jsonapi.kazforge.com/core/0.10.0/query-and-representation/) and
+[representation policy options](https://jsonapi.kazforge.com/core/0.10.0/configuration/#representation-policy).
 
 ## Read-time vs. write-time `include` errors {#read-time-vs-write-time-include-errors}
 
