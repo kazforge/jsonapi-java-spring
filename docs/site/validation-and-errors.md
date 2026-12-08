@@ -163,8 +163,9 @@ HTTP error status and applicable headers. The default JSON:API response omits ex
 and details.
 
 Application exception handlers take precedence. With `spring.mvc.problemdetails.enabled=true`,
-Spring Boot's Problem Details advice can also handle exceptions first and return
-`application/problem+json`. A rejected client-generated ID retains HTTP 403 in that representation.
+If Spring Boot's Problem Details advice handles an exception first, Spring MVC can return
+`application/problem+json` even when `Accept` lists only `application/vnd.api+json`.
+A rejected client-generated ID retains HTTP 403 in that representation.
 
 Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
 messages or source pointers.
