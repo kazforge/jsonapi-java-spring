@@ -344,3 +344,5 @@ for non-null resources and collections.
 <!-- x-release-please-end -->
 
 **Next:** [Return a collection and update an article with PATCH](resources-and-patch.md).
+
+Curious what the starter handles for you? [Compare PATCH with and without the starter](patch-with-and-without-starter.md).
