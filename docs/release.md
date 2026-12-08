@@ -29,8 +29,10 @@ both as the supported minimum and the declared WebMVC API dependency. See
 Before announcing availability, verify Central publication, signatures and GitHub
 attestations for both artifacts, then test two clean external consumers using only Central:
 a Boot app with the starter and a standalone MVC app with its chosen runtime.
-Update the public guide's Core baseline and examples in the release PR that ships that baseline. A GitHub Release or successful
-upload alone does not confirm Central availability.
+When the Core baseline changes, update the public guide's compatibility table, dependency
+examples, and versioned Core links in the same release PR. Release Please updates Spring versions,
+not Core versions or links.
+A GitHub Release or successful upload alone does not confirm Central availability.
 
 ## Recovery
 
