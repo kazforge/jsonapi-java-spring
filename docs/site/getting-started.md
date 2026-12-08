@@ -68,8 +68,8 @@ Choose your setup below; both use the same resource records and controller.
 
     <!-- x-release-please-end -->
 
-    Also add `com.kazforge:jsonapi-java-jackson3:0.10.0` for the
-    [Core runtime](https://jsonapi.kazforge.com/core/0.10.0/getting-started/) used below, and
+    Also add `com.kazforge:jsonapi-java-jackson3:1.0.0` for the
+    [Core runtime](https://jsonapi.kazforge.com/core/1.0.0/getting-started/) used below, and
     a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
     default message interpolator needs a Jakarta EL implementation. If your servlet container does
     not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
@@ -188,7 +188,7 @@ public record ArticleCreateRequest(
 
 The create DTO needs no `@JsonApiId` or `@JsonApiLocalId`. The service assigns the ID and resolves
 the author before returning the resource. See the
-[Core resources guide](https://jsonapi.kazforge.com/core/0.10.0/resources/).
+[Core resources guide](https://jsonapi.kazforge.com/core/1.0.0/resources/).
 
 ## 3. Implement a first JSON:API controller {#implement-a-first-controller}
 
