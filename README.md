@@ -11,7 +11,7 @@ Choose an artifact from Maven Central under `com.kazforge`:
 | `jsonapi-java-spring-boot-starter` | Spring Boot servlet MVC. The starter configures the adapter and Jackson 3 runtime. |
 | `jsonapi-java-spring-webmvc` | Standalone Spring MVC. Supply a [jsonapi-java](https://github.com/kazforge/jsonapi-java) runtime and register the MVC adapter. |
 
-[Build your first endpoint](docs/site/getting-started.md) · [Compatibility](docs/site/index.md#compatibility-compatibility) · [Released guides](https://jsonapi.kazforge.com/)
+[Build your first endpoint](docs/site/getting-started.md) · [Compatibility](docs/site/index.md#compatibility-compatibility) · [Documentation portal](https://jsonapi.kazforge.com/spring/)
 
 ## Examples
 
