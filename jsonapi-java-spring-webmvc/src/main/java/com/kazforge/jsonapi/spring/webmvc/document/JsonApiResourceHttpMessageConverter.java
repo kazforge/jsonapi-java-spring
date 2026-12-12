@@ -24,6 +24,7 @@ import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyBinding;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
+import com.kazforge.jsonapi.spring.webmvc.internal.RejectedPatchNullException;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -62,12 +63,12 @@ import org.springframework.web.servlet.HandlerMapping;
 /**
  * Binds resource DTOs only for an opted-in resource handler dispatch.
  *
- * <p>POST uses resource creation binding. PATCH uses typed PATCH DTO binding, with patchable
- * members declared as {@code PatchPresence<T>}; an explicit {@code PatchCommand<T>} request body
- * instead selects command binding for the fully resolved resource type {@code T}. Resource PATCH
- * requires request-scoped endpoint identity from {@link JsonApiPatchTarget} or a constructor
- * callback. Neither path applies mutations or independently binds included resources.
- * Relationship-linkage handlers are not claimed.
+ * <p>POST uses resource creation binding. Typed PATCH DTOs can mix ordinary reference attributes
+ * with presence wrappers. An explicit {@code PatchCommand<T>} request body selects command binding
+ * for the fully resolved resource type {@code T}. Resource PATCH requires request-scoped endpoint
+ * identity from {@link JsonApiPatchTarget} or a constructor callback. Neither path applies
+ * mutations or independently binds included resources. Relationship-linkage handlers are not
+ * claimed.
  *
  * <p>Create and typed PATCH require a runtime supporting Core's source-aware operations. The bound
  * DTO is returned directly to Spring; only the current dispatch retains its attribution for
@@ -268,10 +269,15 @@ public final class JsonApiResourceHttpMessageConverter
             .read(
                 inputMessage.getBody(),
                 new DocumentReadContext(validation, PrimaryDataKind.RESOURCE));
-    return command
-        ? runtime.patches().bindCommand(document, bindingType)
-        : JsonApiBodyBinding.remember(
-            request, context, runtime.patches().bindPatchWithSources(document, bindingType));
+    if (command) {
+      return runtime.patches().bindCommand(document, bindingType);
+    }
+    try {
+      return JsonApiBodyBinding.remember(
+          request, context, runtime.patches().bindPatchWithSources(document, bindingType));
+    } catch (JsonApiMappingException failure) {
+      throw RejectedPatchNullException.translate(failure, document, inputMessage);
+    }
   }
 
   private static boolean hasWildcard(Type type) {

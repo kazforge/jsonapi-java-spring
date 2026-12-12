@@ -57,7 +57,7 @@ the application may already have saved the change.
 The resource converter reads each create or PATCH body once through Core. The endpoint chooses
 whether Core accepts client-generated IDs on create. PATCH requires trusted route identity
 before reading the body. Core validates the update against that identity and binds a
-presence-aware DTO or an explicit command. The relationship converter instead uses the handler's
+typed DTO or an explicit command. The relationship converter instead uses the handler's
 declared cardinality and Core's linkage reader. Explicit null to-one linkage can clear a
 relationship. Resolving identifiers and applying changes belong to the application.
 [Resource binding](site/resources-and-patch.md) · [PATCH decision](adr/0007-presence-aware-resource-patch-binding.md) · [Linkage decision](adr/0009-operation-aware-relationship-linkage-binding.md)
@@ -81,8 +81,9 @@ with Spring. Invalid endpoint declarations and runtime configuration failures ar
 MVC applies the application's validator to the bound DTO when validation is requested. Create
 and typed PATCH require source-aware binding, with no second read or fallback. The source
 snapshot belongs to that DTO instance and dispatch. The resolver reports proven document locations and omits rejected values and
-validation messages. PATCH validation skips omitted members and validates supplied values,
-including explicit null. Included resources do not undergo separate bean validation.
+validation messages. On PATCH, omitted ordinary attributes reach the validator as Java null.
+The `PatchPresence` extractor skips omitted members and validates supplied values, including
+explicit null. Included resources do not undergo separate bean validation.
 [Validation guide](site/validation-and-errors.md)
 
 ### Application errors
@@ -114,7 +115,7 @@ The adapter leaves committed output alone and never retries transport I/O.
 ## Compatibility
 
 The adapter compiles against its published minimum of Spring Framework 7.0.9 on the 7.0.x
-line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 1.0.0. The starter
+line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 1.1.0. The starter
 supports Boot 4.1.x from 4.1.2 and uses Boot's managed Jackson version. The two modules
 publish together, independently of Core. Both examples remain unpublished.
 [Framework policy](adr/0003-spring-framework-compatibility-policy.md) · [Release lifecycle](adr/0006-independent-spring-release-lifecycle.md)

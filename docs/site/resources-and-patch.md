@@ -86,7 +86,7 @@ its dedicated response contracts; see [Relationship linkage](relationships.md).
 !!! note "Reading relationship linkage on `POST` create requests"
     The `ArticleCreateRequest` from [Getting started](getting-started.md#define-the-resource-dtos)
     binds author linkage as a `ResourceIdentifier`, not a loaded `Person`.
-    See the [Core Resources guide](https://jsonapi.kazforge.com/core/1.0.0/resources/#write-relationships-read-linkage).
+    See the [Core Resources guide](https://jsonapi.kazforge.com/core/1.1.0/resources/#write-relationships-read-linkage).
 
 ## Typed relationships in resource DTOs {#typed-relationships}
 
@@ -101,7 +101,7 @@ when the resource is already available. Both write linkage, but a selected `incl
 materialized form; an identity-only value yields `500 RESPONSE_SERIALIZATION_FAILED`.
 
 Typed references require persistent IDs and reject `lid`. Use `RelationshipLinkage` to retain
-identifier `meta`. See [Core's typed resource reference guide](https://jsonapi.kazforge.com/core/1.0.0/resources/#typed-resource-references).
+identifier `meta`. See [Core's typed resource reference guide](https://jsonapi.kazforge.com/core/1.1.0/resources/#typed-resource-references).
 Standalone [relationship-linkage endpoints](relationships.md) still use raw identifiers.
 
 ## Top-level metadata and links (`JsonApiResponse<T>`) {#top-level-metadata-and-links}
@@ -134,15 +134,35 @@ This serializes the primary `data` array alongside top-level `"meta": {"total": 
 `"links": {"self": "/articles"}`, while still applying the request's `include` and `fields[TYPE]`
 selection.
 
-## Partial updates with `PatchPresence<T>` {#partial-updates-with-patchpresence}
+## Partial updates with ordinary and wrapped attributes {#partial-updates-with-patchpresence}
 
-In a JSON:API `PATCH` request, a client sends only the members it wants to modify. Binding a partial
-update into an ordinary DTO cannot distinguish an **omitted** member (leave unchanged) from an
-**explicit JSON `null`** (clear the value).
+Use `@Valid @RequestBody ArticleSettings patch` in the controller. For attributes that
+clients can set but cannot clear, use reference types such as `Boolean` and `Integer`.
+Use ordinary attributes throughout the DTO or add `PatchPresence<T>` for fields that clients
+can clear.
 
-Declare a dedicated PATCH DTO for `articles` whose `@JsonApiId` stays unwrapped (`String id`) and
-whose patchable attributes and relationships are wrapped in `PatchPresence<T>`
-(`com.kazforge.jsonapi.patch.PatchPresence`):
+```java
+@JsonApiResource(type = "articles")
+public record ArticleSettings(
+    @JsonApiId String id,
+    @JsonApiAttribute Boolean featured,
+    @JsonApiAttribute Integer priority,
+    @JsonApiAttribute PatchPresence<String> title) {}
+```
+
+With `"attributes": {"featured": false, "priority": 0}`, the service receives `false`, `0`,
+and an omitted title. Leave ordinary attributes unchanged when their Java value is `null`.
+Sending `"featured": null` fails before validation with HTTP 400 and
+`source.pointer` set to `/data/attributes/featured`. Unwrapped primitives cannot represent omission.
+Choose constraints and validation groups that allow omission where appropriate.
+
+Plain nested objects, collections and maps are whole replacements. Core binds a nested object
+recursively when it directly declares a presence wrapper. The same rules then apply to each
+member. Relationships and meta still require wrappers.
+
+### Using `PatchPresence<T>` for every change
+
+The following `ArticlePatch` example wraps both the title and author. The resource ID stays unwrapped.
 
 ```java
 import com.kazforge.jsonapi.annotation.JsonApiAttribute;
@@ -168,7 +188,7 @@ Each `PatchPresence<T>` component binds to one of three states:
 | Explicit JSON `null` | `PatchPresence.Present` with `value() == null` | Clear the value (or reject if required, such as `@NotBlank` on `title`) |
 | Supplied JSON value | `PatchPresence.Present` with converted `value()` | Replace with the supplied value |
 
-See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.0.0/patches/) for nested structured
+See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.1.0/patches/) for nested structured
 attributes, container replacement rules, and to-many relationship linkage updates.
 
 ## Declare trusted route identity (`@JsonApiPatchTarget`) {#declare-trusted-route-identity}
@@ -283,7 +303,7 @@ public ResponseEntity<Void> updateWithCommand(@RequestBody PatchCommand<Article>
 
 The resource type argument (`Article`) must be a single concrete `@JsonApiResource` class; raw
 `PatchCommand`, wildcards, unresolved type variables, and collection targets fail as configuration
-errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.0.0/patches/#low-level-commands)
+errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.1.0/patches/#low-level-commands)
 for inspecting `PatchChange` entries.
 
 **Next:** [Bind query parameters and include related resources](queries-and-representation.md).
