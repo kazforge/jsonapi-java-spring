@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.0](https://github.com/kazforge/jsonapi-java-spring/compare/v1.0.0...v1.1.0) (2026-12-12)
+
+
+### Features
+
+* **patch:** bind ordinary and mixed DTOs with Core 1.1.0 ([b56c44c](https://github.com/kazforge/jsonapi-java-spring/commit/b56c44c1f94f36a9925faa15b501d0a7da9b4b40))
+* **patch:** support application-defined presence wrappers ([028c7b9](https://github.com/kazforge/jsonapi-java-spring/commit/028c7b96642a5937efc7a9aaeee52e5deb97169c))
+
 ## [1.0.0](https://github.com/kazforge/jsonapi-java-spring/compare/v0.11.1...v1.0.0) (2026-12-08)
 
 
