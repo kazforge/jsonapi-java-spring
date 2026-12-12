@@ -10,11 +10,14 @@ import com.kazforge.jsonapi.api.JsonApiDocuments;
 import com.kazforge.jsonapi.api.JsonApiPatches;
 import com.kazforge.jsonapi.api.JsonApiResources;
 import com.kazforge.jsonapi.api.ResourceWriteOptions;
+import com.kazforge.jsonapi.core.model.Attributes;
+import com.kazforge.jsonapi.core.model.DocumentData;
 import com.kazforge.jsonapi.core.model.JsonApiDocument;
 import com.kazforge.jsonapi.core.model.JsonApiObject;
 import com.kazforge.jsonapi.core.model.Link;
 import com.kazforge.jsonapi.core.model.Links;
 import com.kazforge.jsonapi.core.model.Meta;
+import com.kazforge.jsonapi.core.model.ResourceObject;
 import com.kazforge.jsonapi.core.validation.DocumentUsage;
 import com.kazforge.jsonapi.core.validation.EndpointIdentity;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
@@ -47,6 +50,7 @@ import java.lang.reflect.Proxy;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -55,6 +59,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpInputMessage;
@@ -294,6 +300,35 @@ class JsonApiResourceBindingTest {
         .andExpect(status().isNoContent());
     assertEquals(List.of("read", "bindCommand"), runtime.patchOperations);
     assertEquals(Dto.class, runtime.readType);
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "/generic, /attributes/title, 400",
+    "/generic, /attributes/missing, 500",
+    "/generic, /attributes/title/child, 500",
+    "/generic, /meta/title, 500",
+    "/generic, , 500",
+    "/command, /attributes/title, 500"
+  })
+  void onlyTypedPatchFailuresAtTheExactNullAttributeAreClientErrors(
+      String route, @Nullable String path, int expectedStatus) throws Exception {
+    runtime.patchFailure =
+        new JsonApiMappingException(
+            MappingDiagnostic.UNSUPPORTED_ATTRIBUTE_VALUE,
+            Dto.class,
+            path == null ? null : MappingLocation.parse(path),
+            "private");
+    mvc.perform(patch(route).contentType(JSON_API).content("patch-body"))
+        .andExpect(status().is(expectedStatus));
+    var error = Objects.requireNonNull(runtime.error.errors()).getFirst();
+    if (expectedStatus == 400) {
+      assertEquals("UNSUPPORTED_ATTRIBUTE_VALUE", error.code());
+      assertEquals("/data/attributes/title", Objects.requireNonNull(error.source()).pointer());
+    } else {
+      assertEquals("RESOURCE_BINDING_FAILED", error.code());
+      assertNull(error.source());
+    }
   }
 
   @Test
@@ -1120,9 +1155,13 @@ class JsonApiResourceBindingTest {
     final JsonApiDocuments documents;
     final JsonApiPatches patches;
     final JsonApi runtime;
+    @Nullable JsonApiMappingException patchFailure;
     final JsonApiDocument patchDocument =
-        JsonApiDocument.withError(
-            com.kazforge.jsonapi.core.model.ErrorObject.ofTitle("recorded document identity"));
+        JsonApiDocument.withData(
+            new DocumentData.SingleResource(
+                ResourceObject.of("articles", "42")
+                    .withAttributes(
+                        Attributes.ofAttributes(Collections.singletonMap("title", null)))));
 
     Recording() {
       resources =
@@ -1243,6 +1282,7 @@ class JsonApiResourceBindingTest {
                   (proxy, method, args) -> {
                     patchOperations.add(method.getName());
                     assertSame(patchDocument, args[0]);
+                    if (patchFailure != null) throw patchFailure;
                     readType = (Type) args[1];
                     if (method.getName().equals("bindPatchWithSources")) {
                       if (unsupportedSources) {

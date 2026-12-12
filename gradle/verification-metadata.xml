@@ -1363,6 +1363,14 @@
             <sha256 value="98c58fd6aa0849d4b29a9d523dad9dbc758d1e607e7762f78c78dc85748b564f" origin="Maven Central"/>
          </artifact>
       </component>
+      <component group="com.kazforge" name="jsonapi-java-annotations" version="1.1.0">
+         <artifact name="jsonapi-java-annotations-1.1.0.jar">
+            <sha256 value="c441bb06ec652452c46b602db50c140a5d3d4b5cdc30440f4d66008df57d867d" origin="Maven Central"/>
+         </artifact>
+         <artifact name="jsonapi-java-annotations-1.1.0.module">
+            <sha256 value="eddea073a398b5d6330bb5c48845ac67b20461b433ee7f924883908f79d44e9d" origin="Maven Central"/>
+         </artifact>
+      </component>
       <component group="com.kazforge" name="jsonapi-java-api" version="0.10.0">
          <artifact name="jsonapi-java-api-0.10.0.jar">
             <sha256 value="88142402970b32d72ba8201f4f790837d960ee2038a05187f54895d1b723e592" origin="Maven Central"/>
@@ -1441,6 +1449,14 @@
          </artifact>
          <artifact name="jsonapi-java-api-1.0.0.module">
             <sha256 value="cd5665fb2f3e59062e99107f9abc046b1c988bfbde7ba0bacc71f6f8d51aa2bd" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="com.kazforge" name="jsonapi-java-api" version="1.1.0">
+         <artifact name="jsonapi-java-api-1.1.0.jar">
+            <sha256 value="ae849008f4ee85d739827cc17306307b8156c2a98fee2c3aeb6985928afb423b" origin="Maven Central"/>
+         </artifact>
+         <artifact name="jsonapi-java-api-1.1.0.module">
+            <sha256 value="3e1060526afb4400d17975a4eaf6a57813ab8b1e8632ce5fabf26bce6255b8a7" origin="Maven Central"/>
          </artifact>
       </component>
       <component group="com.kazforge" name="jsonapi-java-core" version="0.10.0">
@@ -1523,6 +1539,14 @@
             <sha256 value="dc88c82b6329bdc28299332a94aee0964ba211270020389c6163d47fa9723838" origin="Maven Central"/>
          </artifact>
       </component>
+      <component group="com.kazforge" name="jsonapi-java-core" version="1.1.0">
+         <artifact name="jsonapi-java-core-1.1.0.jar">
+            <sha256 value="405a1018a655b41b96d6de591a07a0b6404e8062f4cb3cb39ebf510fd78a1ce2" origin="Maven Central"/>
+         </artifact>
+         <artifact name="jsonapi-java-core-1.1.0.module">
+            <sha256 value="2b4dd089fbb3def3402beb3b0db887df5ee50b5aa2ddc6576acd7bd90e9f40d7" origin="Maven Central"/>
+         </artifact>
+      </component>
       <component group="com.kazforge" name="jsonapi-java-jackson3" version="0.10.0">
          <artifact name="jsonapi-java-jackson3-0.10.0.jar">
             <sha256 value="b1f52f2f98bfd261504419530eaedc8821255d3a7a1dde79bb18ccfc95125ab9" origin="Maven Central"/>
@@ -1593,6 +1617,14 @@
          </artifact>
          <artifact name="jsonapi-java-jackson3-1.0.0.module">
             <sha256 value="1ceab7c9da820925210f20250dfbe03400e0e7e9e31d1309dbfb2517116bb740" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="com.kazforge" name="jsonapi-java-jackson3" version="1.1.0">
+         <artifact name="jsonapi-java-jackson3-1.1.0.jar">
+            <sha256 value="b88d22285efce180c87e8981fd3521037de23625b6e022cabb0496478b1e3873" origin="Maven Central"/>
+         </artifact>
+         <artifact name="jsonapi-java-jackson3-1.1.0.module">
+            <sha256 value="8d73433b3fb8f482c63d237852ea49ee518473d2031e541a8b10519e40f4455d" origin="Maven Central"/>
          </artifact>
       </component>
       <component group="com.kazforge" name="jsonapi-java-query" version="0.10.0">
@@ -1673,6 +1705,14 @@
          </artifact>
          <artifact name="jsonapi-java-query-1.0.0.module">
             <sha256 value="1743af7f131258005fbeb80eb5b208521d77aef0834c5c300c50d0ace56a3b31" origin="Maven Central"/>
+         </artifact>
+      </component>
+      <component group="com.kazforge" name="jsonapi-java-query" version="1.1.0">
+         <artifact name="jsonapi-java-query-1.1.0.jar">
+            <sha256 value="fa083ced255ecf48d32769e40e0e4bbd6a728d011976ee67b06ee27998a795c7" origin="Maven Central"/>
+         </artifact>
+         <artifact name="jsonapi-java-query-1.1.0.module">
+            <sha256 value="12578d5cb5b12901f959b0ffefc3856f1a8de2a14deb17073aa1098d9e30c69f" origin="Maven Central"/>
          </artifact>
       </component>
       <component group="com.networknt" name="json-schema-validator" version="2.0.4">

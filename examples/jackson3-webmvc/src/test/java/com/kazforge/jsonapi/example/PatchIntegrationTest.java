@@ -11,6 +11,8 @@ import com.kazforge.jsonapi.annotation.JsonApiId;
 import com.kazforge.jsonapi.annotation.JsonApiRelationship;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
+import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
+import com.kazforge.jsonapi.diagnostic.MappingDiagnostic;
 import com.kazforge.jsonapi.mapping.RelationshipLinkage;
 import com.kazforge.jsonapi.mapping.ResourceReference;
 import com.kazforge.jsonapi.mapping.ResourceReference.ById;
@@ -22,6 +24,7 @@ import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
 import jakarta.validation.Payload;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import java.lang.annotation.ElementType;
@@ -83,6 +86,112 @@ class PatchIntegrationTest {
   @AfterEach
   void close() {
     context.close();
+  }
+
+  @Test
+  void ordinaryAttributesKeepFalseAndZeroAndReplacePlainObjects() throws Exception {
+    patchAttributes(
+            "ordinary",
+            """
+            {"featured":false,"priority":0}
+            """)
+        .andExpect(status().isNoContent());
+    assertEquals(new OrdinaryPatch("42", false, 0, null), controller.ordinary);
+
+    patchAttributes(
+            "ordinary",
+            """
+            {"byline":{"name":"Ada","credit":null}}
+            """)
+        .andExpect(status().isNoContent());
+    assertEquals(new OrdinaryPatch("42", null, null, new Byline("Ada", null)), controller.ordinary);
+
+    assertValidation(
+        patchAttributes("ordinary", "{\"priority\":-1}"),
+        "INVALID_FIELD",
+        Set.of("/data/attributes/priority"));
+  }
+
+  @Test
+  void mixedAttributesBindPresenceAtEachStructuredLevel() throws Exception {
+    patchAttributes(
+            "mixed",
+            """
+            {"title":null,"layout":{"page~/count":0}}
+            """)
+        .andExpect(status().isNoContent());
+    assertEquals(
+        new MixedPatch("42", PatchPresence.present(null), new Layout(0, PatchPresence.omitted())),
+        controller.mixed);
+
+    patchAttributes(
+            "mixed",
+            """
+            {"layout":{"caption":"Updated"}}
+            """)
+        .andExpect(status().isNoContent());
+    assertEquals(
+        new MixedPatch(
+            "42", PatchPresence.omitted(), new Layout(null, PatchPresence.present("Updated"))),
+        controller.mixed);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          ordinary | {"featured":null} | /data/attributes/featured
+          mixed | {"layout":{"page~/count":null}} | /data/attributes/layout/page~0~1count
+          """)
+  void rejectsExplicitNullAtTheOrdinaryWireMember(String route, String attributes, String pointer)
+      throws Exception {
+    var response =
+        patchAttributes(route, attributes)
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentType(JSON_API))
+            .andReturn()
+            .getResponse();
+    var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
+    assertEquals("UNSUPPORTED_ATTRIBUTE_VALUE", error.path("code").asString());
+    assertEquals(pointer, error.at("/source/pointer").asString());
+    assertFalse(error.has("detail"));
+    assertNull(controller.ordinary);
+    assertNull(controller.mixed);
+  }
+
+  @Test
+  void conversionToNullIsNotAnExplicitNullEvenWhenAnotherMemberIsNull() throws Exception {
+    var result =
+        patchAttributes(
+                "mixed",
+                """
+                {"title":null,"layout":{"page~/count":""}}
+                """)
+            .andExpect(status().isInternalServerError())
+            .andExpect(content().contentType(JSON_API))
+            .andReturn();
+    var failure =
+        assertInstanceOf(
+            JsonApiMappingException.class,
+            Objects.requireNonNull(result.getResolvedException()).getCause());
+    assertEquals(MappingDiagnostic.UNSUPPORTED_ATTRIBUTE_VALUE, failure.diagnostic());
+    var error = MAPPER.readTree(result.getResponse().getContentAsByteArray()).at("/errors/0");
+    assertEquals("RESOURCE_BINDING_FAILED", error.path("code").asString());
+    assertFalse(error.has("source"));
+    assertFalse(error.has("detail"));
+    assertNull(controller.mixed);
+  }
+
+  private ResultActions patchAttributes(String route, String attributes) throws Exception {
+    return mvc.perform(
+        patch("/" + route + "/articles/42")
+            .contentType(JSON_API)
+            .content(
+                """
+                {"data":{"type":"articles","id":"42","attributes":%s}}
+                """
+                    .formatted(attributes)));
   }
 
   @Test
@@ -539,10 +648,24 @@ class PatchIntegrationTest {
   @RestController
   @JsonApiEndpoint
   static class ValidationController {
+    private @Nullable OrdinaryPatch ordinary;
+    private @Nullable MixedPatch mixed;
     private @Nullable TypedCreate lastTypedCreate;
     private @Nullable TypedPatch lastTypedPatch;
     final Titles titles = new Titles();
     int mutationCalls;
+
+    @PatchMapping("/ordinary/articles/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateOrdinary(@Valid @RequestBody OrdinaryPatch input) {
+      ordinary = input;
+    }
+
+    @PatchMapping("/mixed/articles/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateMixed(@Valid @RequestBody MixedPatch input) {
+      mixed = input;
+    }
 
     @PostMapping("/mutation/empty")
     List<MutationArticle> empty() {
@@ -585,6 +708,24 @@ class PatchIntegrationTest {
       lastTypedPatch = input;
     }
   }
+
+  @JsonApiResource(type = "articles")
+  record OrdinaryPatch(
+      @JsonApiId String id,
+      @JsonApiAttribute @Nullable Boolean featured,
+      @JsonApiAttribute @Min(0) @Nullable Integer priority,
+      @JsonApiAttribute @Nullable Byline byline) {}
+
+  record Byline(String name, @Nullable String credit) {}
+
+  @JsonApiResource(type = "articles")
+  record MixedPatch(
+      @JsonApiId String id,
+      @JsonApiAttribute PatchPresence<String> title,
+      @JsonApiAttribute @Nullable Layout layout) {}
+
+  record Layout(
+      @JsonProperty("page~/count") @Nullable Integer pages, PatchPresence<String> caption) {}
 
   @JsonApiResource(type = "articles")
   public record MutationArticle(
