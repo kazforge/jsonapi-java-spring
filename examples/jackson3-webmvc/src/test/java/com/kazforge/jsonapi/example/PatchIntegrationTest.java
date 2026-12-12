@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.kazforge.jsonapi.annotation.JsonApiAttribute;
 import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiPatchPresence;
 import com.kazforge.jsonapi.annotation.JsonApiRelationship;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
@@ -134,6 +135,24 @@ class PatchIntegrationTest {
         new MixedPatch(
             "42", PatchPresence.omitted(), new Layout(null, PatchPresence.present("Updated"))),
         controller.mixed);
+  }
+
+  @Test
+  void applicationWrapperDistinguishesOmissionNullAndValueAlongsideBuiltInPresence()
+      throws Exception {
+    patchAttributes(
+            "custom",
+            """
+            {"featured":false,"title":"Updated","caption":null,"priority":0}
+            """)
+        .andExpect(status().isNoContent());
+
+    var patch = Objects.requireNonNull(controller.custom);
+    assertFalse(Objects.requireNonNull(patch.featured()));
+    assertEquals(PatchPresence.present("Updated"), patch.title());
+    assertEquals(new Field<>(false, null), patch.credit());
+    assertEquals(new Field<>(true, null), patch.caption());
+    assertEquals(new Field<>(true, 0), patch.priority());
   }
 
   @ParameterizedTest
@@ -650,6 +669,7 @@ class PatchIntegrationTest {
   static class ValidationController {
     private @Nullable OrdinaryPatch ordinary;
     private @Nullable MixedPatch mixed;
+    private @Nullable CustomPatch custom;
     private @Nullable TypedCreate lastTypedCreate;
     private @Nullable TypedPatch lastTypedPatch;
     final Titles titles = new Titles();
@@ -665,6 +685,12 @@ class PatchIntegrationTest {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void updateMixed(@Valid @RequestBody MixedPatch input) {
       mixed = input;
+    }
+
+    @PatchMapping("/custom/articles/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void updateCustom(@Valid @RequestBody CustomPatch input) {
+      custom = input;
     }
 
     @PostMapping("/mutation/empty")
@@ -726,6 +752,19 @@ class PatchIntegrationTest {
 
   record Layout(
       @JsonProperty("page~/count") @Nullable Integer pages, PatchPresence<String> caption) {}
+
+  @JsonApiPatchPresence
+  record Field<T>(
+      @JsonApiPatchPresence.Flag boolean supplied, @JsonApiPatchPresence.Value @Nullable T value) {}
+
+  @JsonApiResource(type = "articles")
+  record CustomPatch(
+      @JsonApiId String id,
+      @JsonApiAttribute @Nullable Boolean featured,
+      @JsonApiAttribute PatchPresence<String> title,
+      @JsonApiAttribute Field<String> credit,
+      @JsonApiAttribute Field<String> caption,
+      @JsonApiAttribute Field<Integer> priority) {}
 
   @JsonApiResource(type = "articles")
   public record MutationArticle(
