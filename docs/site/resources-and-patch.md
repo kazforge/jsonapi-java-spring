@@ -191,6 +191,27 @@ Each `PatchPresence<T>` component binds to one of three states:
 See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.1.0/patches/) for nested structured
 attributes, container replacement rules, and to-many relationship linkage updates.
 
+### Using your own presence wrapper
+
+With Core's Jackson 3 runtime, you can use an application-defined wrapper alongside ordinary
+attributes and `PatchPresence<T>`. For example, declare a title as `@JsonApiAttribute Field<String> title`
+using this record.
+
+```java
+import com.kazforge.jsonapi.annotation.JsonApiPatchPresence;
+
+@JsonApiPatchPresence
+public record Field<T>(
+    @JsonApiPatchPresence.Flag boolean supplied,
+    @JsonApiPatchPresence.Value T value) {}
+```
+
+Omitting `title` gives `Field(false, null)`. Sending `"title": null` gives `Field(true, null)`,
+and `"title": "Updated"` gives `Field(true, "Updated")`. For constraints such as
+`Field<@NotBlank String>`, register a Jakarta Validation `ValueExtractor` for your wrapper
+that skips omissions and emits supplied values, including null. See
+[Core's wrapper requirements](https://jsonapi.kazforge.com/core/1.1.0/patches/#use-your-own-presence-wrapper).
+
 ## Declare trusted route identity (`@JsonApiPatchTarget`) {#declare-trusted-route-identity}
 
 JSON:API requires a `PATCH` request's `data.type` and `data.id` to match the endpoint URL. Never
