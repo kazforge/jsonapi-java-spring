@@ -42,6 +42,17 @@
       "matchJsonata": ["sharedVariableName = 'boot.current'"],
       "enabled": true,
       "allowedVersions": "/^4\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Regenerate verification metadata for the Boot current test leg, which the default Gradle graph does not resolve.",
+      "matchManagers": ["gradle"],
+      "postUpgradeTasks": {
+        "commands": [
+          "./gradlew --refresh-dependencies --write-verification-metadata sha256 :examples:boot-webmvc:dependencies --configuration testRuntimeClasspath -PspringTestVersion=current"
+        ],
+        "fileFilters": ["gradle/verification-metadata.xml"],
+        "executionMode": "branch"
+      }
     }
   ],
   "vulnerabilityAlerts": {"semanticCommitType": "fix"}
