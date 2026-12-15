@@ -171,6 +171,23 @@ A rejected client-generated ID retains HTTP 403 in that representation.
 Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
 messages or source pointers.
 
+## Spring Security failures before MVC {#spring-security-failures}
+
+When Spring Security rejects a request before MVC dispatch, the JSON:API MVC exception resolver
+never sees it. In your existing [Spring Security handler](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter),
+use the [`JsonApiDocumentResponseWriter` bean](configuration.md#advanced-document-responses)
+to write the error document before the response is committed.
+
+Your handler chooses the HTTP status, sets any required scheme-specific headers and decides
+whether [JSON:API is acceptable](https://jsonapi.org/format/1.1/#content-negotiation-servers).
+The writer does not negotiate `Accept`.
+
+```java
+var forbidden = JsonApiDocument.withError(ErrorObject.builder()
+    .status("403").code("FORBIDDEN").title("Forbidden").build());
+writer.write(forbidden, HttpStatus.FORBIDDEN.value(), response);
+```
+
 ## Application and domain errors (`JsonApiErrorResponse`) {#application-and-domain-errors}
 
 Controllers and `@RestControllerAdvice` can return `ResponseEntity<JsonApiErrorResponse>` (or a
