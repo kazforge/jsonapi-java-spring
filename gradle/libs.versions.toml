@@ -15,7 +15,7 @@ spring-minimum = "7.0.9"
 # Test-only forward compatibility target.
 spring-current = "7.1.1"
 boot-minimum = "4.1.2"
-boot-current = "4.2.0"
+boot-current = "4.2.1"
 
 [libraries]
 spotless-plugin = { module = "com.diffplug.spotless:com.diffplug.spotless.gradle.plugin", version.ref = "spotless" }
