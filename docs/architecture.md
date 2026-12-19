@@ -121,7 +121,7 @@ publish together, independently of Core. Both examples remain unpublished.
 [Framework policy](adr/0003-spring-framework-compatibility-policy.md) · [Release lifecycle](adr/0006-independent-spring-release-lifecycle.md)
 
 CI runs the full build at the supported minimum. The forward-compatibility job tests the
-adapter and Boot example against the current targets in the version catalog. The standalone
-example always uses the current Spring target. Updating test targets does not change the
-published support floor or supported lines.
+adapter, Boot example and Springdoc integration against the current targets in the version catalog.
+The standalone example always uses the current Spring target. Updating test targets does
+not change the published support floor or supported lines.
 [Version catalog](../gradle/libs.versions.toml) · [CI matrix](../.github/workflows/build.yml)
