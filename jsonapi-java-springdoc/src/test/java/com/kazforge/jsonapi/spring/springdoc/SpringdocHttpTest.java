@@ -29,6 +29,7 @@ import java.util.*;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.*;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -517,6 +518,14 @@ class SpringdocHttpTest {
     assertTrue(schema.isObject(), path);
     var errors = schemas.getSchema(schema).validate(body);
     assertEquals(valid, errors.isEmpty(), () -> path + " " + errors);
+  }
+
+  @Test
+  void runsWithTheSelectedBootAndSpringdocVersions() {
+    assertEquals(System.getProperty("boot.expectedVersion"), SpringBootVersion.getVersion());
+    assertEquals(
+        System.getProperty("springdoc.expectedVersion"),
+        OpenApiWebMvcResource.class.getPackage().getImplementationVersion());
   }
 
   @Test

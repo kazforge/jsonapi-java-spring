@@ -25,5 +25,18 @@ Use a field `@Schema` for custom formats. The module logs a warning when it
 cannot generate a JSON:API schema. Enable `DEBUG` for
 `com.kazforge.jsonapi.spring.springdoc` to see individual mapping limitations.
 
-Run `./gradlew :jsonapi-java-springdoc:check` with JDK 21 to test the preview.
+## Compatibility
+
+The preview compiles against Boot 4.1.2 and Springdoc 3.2.1 (Swagger Core 3 and
+Jackson 3). Boot manages the Spring Framework version. CI runs the same HTTP
+and OpenAPI tests with the minimum and current Boot/Springdoc pairs in the
+[version catalog](../gradle/libs.versions.toml). The current pair is test-only.
+
+Run both with JDK 21.
+
+```bash
+./gradlew :jsonapi-java-springdoc:check
+./gradlew :jsonapi-java-springdoc:check -PspringTestVersion=current
+```
+
 Gradle resolves the pinned Core snapshot automatically.
