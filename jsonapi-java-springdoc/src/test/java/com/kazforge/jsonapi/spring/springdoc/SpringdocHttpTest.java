@@ -7,6 +7,7 @@ import com.kazforge.jsonapi.annotation.*;
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.core.model.*;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
 import com.kazforge.jsonapi.mapping.ResourceReference;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.query.JsonApiQuery;
@@ -21,14 +22,20 @@ import com.networknt.schema.dialect.Dialects;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.*;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.models.examples.Example;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
-import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.models.GroupedOpenApi;
 import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.*;
 import org.springframework.boot.*;
@@ -37,10 +44,21 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.*;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -222,14 +240,12 @@ class SpringdocHttpTest {
               .addMixIn(Person.class, People.class)
               .addMixIn(Book.class, BookNames.class)
               .build();
-      return com.kazforge.jsonapi.jackson3.JsonApiJackson3.builder(configured)
-          .representationPolicy(policy)
-          .build();
+      return JsonApiJackson3.builder(configured).representationPolicy(policy).build();
     }
 
     @Bean
-    org.springdoc.core.models.GroupedOpenApi publishing() {
-      return org.springdoc.core.models.GroupedOpenApi.builder()
+    GroupedOpenApi publishing() {
+      return GroupedOpenApi.builder()
           .group("publishing")
           .pathsToMatch("/articles", "/articles/**", "/ordinary")
           .build();
@@ -250,8 +266,8 @@ class SpringdocHttpTest {
     }
 
     @Bean
-    @org.springframework.core.annotation.Order(org.springframework.core.Ordered.HIGHEST_PRECEDENCE)
-    org.springdoc.core.customizers.OperationCustomizer appExample() {
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    OperationCustomizer appExample() {
       return (op, handler) -> {
         if (handler.getMethod().getName().equals("earlier")) {
           op.getResponses()
@@ -260,9 +276,7 @@ class SpringdocHttpTest {
               .values()
               .iterator()
               .next()
-              .addExamples(
-                  "owned",
-                  new io.swagger.v3.oas.models.examples.Example().value(Map.of("app", true)));
+              .addExamples("owned", new Example().value(Map.of("app", true)));
         }
         return op;
       };
@@ -495,7 +509,7 @@ class SpringdocHttpTest {
     validateOpenApi(spec);
   }
 
-  private void validateOpenApi(JsonNode document) throws java.io.IOException {
+  private void validateOpenApi(JsonNode document) throws IOException {
     try (var source = getClass().getResourceAsStream("/openapi/3.1/schema/2025-09-15")) {
       assertNotNull(source);
       assertEquals(List.of(), schemas.getSchema(source).validate(document));

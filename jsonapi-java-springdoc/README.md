@@ -1,7 +1,8 @@
 # JSON:API for Springdoc
 
-Add `jsonapi-java-springdoc` alongside the JSON:API Spring Boot starter.
-Springdoc's `/v3/api-docs` then describes supported `@JsonApiEndpoint` handlers
+`jsonapi-java-springdoc` is an opt-in module available from source.
+Add it alongside the JSON:API Spring Boot starter to document supported
+`@JsonApiEndpoint` handlers at Springdoc's `/v3/api-docs`
 using OpenAPI 3.1 and [JSON:API 1.1](https://jsonapi.org/format/).
 Ordinary MVC endpoints are unchanged.
 
@@ -27,7 +28,7 @@ cannot generate a JSON:API schema. Enable `DEBUG` for
 
 ## Compatibility
 
-The preview compiles against Boot 4.1.2 and Springdoc 3.2.1 (Swagger Core 3 and
+The module compiles against Boot 4.1.2 and Springdoc 3.2.1 (Swagger Core 3 and
 Jackson 3). Boot manages the Spring Framework version. CI runs the same HTTP
 and OpenAPI tests with the minimum and current Boot/Springdoc pairs in the
 [version catalog](../gradle/libs.versions.toml). The current pair is test-only.
@@ -38,5 +39,3 @@ Run both with JDK 21.
 ./gradlew :jsonapi-java-springdoc:build
 ./gradlew :jsonapi-java-springdoc:build -PspringTestVersion=current
 ```
-
-Gradle resolves the pinned Core snapshot automatically.

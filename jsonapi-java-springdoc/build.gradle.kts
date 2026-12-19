@@ -2,14 +2,13 @@ plugins {
     id("jsonapi-java-spring-library")
 }
 
-description = "Experimental JSON:API OpenAPI 3.1 projection for Springdoc MVC"
+description = "OpenAPI 3.1 schemas for JSON:API endpoints in Spring MVC."
 
-val testCurrentSpring = providers.gradleProperty("springTestVersion").getOrElse("minimum") == "current"
-val testBoot = if (testCurrentSpring) libs.boot.current.bom else libs.boot.bom
-val testSpringdoc = if (testCurrentSpring) libs.springdoc.current.webmvc else libs.springdoc.webmvc
+val current = providers.gradleProperty("springTestVersion").getOrElse("minimum") == "current"
+val testBoot = if (current) libs.boot.current.bom else libs.boot.bom
+val testSpringdoc = if (current) libs.springdoc.current.webmvc else libs.springdoc.webmvc
 
 dependencies {
-    compileOnly(enforcedPlatform(libs.boot.bom))
     implementation(project(":jsonapi-java-spring-boot-starter"))
     api(libs.springdoc.webmvc) {
         // Let the starter supply Boot and Jackson. Springdoc and Swagger otherwise
@@ -20,10 +19,11 @@ dependencies {
         exclude(group = "tools.jackson.dataformat", module = "jackson-dataformat-yaml")
     }
     implementation(libs.jackson.yaml)
+
+    // Keep the validator on Boot's Jackson version and reuse the Springdoc exclusions above.
     testImplementation(enforcedPlatform(testBoot))
     constraints { testImplementation(testSpringdoc) }
     testImplementation(libs.boot.test)
-    testImplementation(libs.spring.test)
     testImplementation(libs.json.schema.validator)
     // Only the bundled OpenAPI 3.1 document schema is needed for offline validation.
     testRuntimeOnly(libs.openapi.parser) { isTransitive = false }

@@ -4,7 +4,8 @@ import static com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.*;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import io.swagger.v3.core.util.Json31;
-import io.swagger.v3.oas.models.*;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.validation.*;
 import jakarta.validation.constraints.*;
