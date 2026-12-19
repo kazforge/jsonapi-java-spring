@@ -35,8 +35,8 @@ and OpenAPI tests with the minimum and current Boot/Springdoc pairs in the
 Run both with JDK 21.
 
 ```bash
-./gradlew :jsonapi-java-springdoc:check
-./gradlew :jsonapi-java-springdoc:check -PspringTestVersion=current
+./gradlew :jsonapi-java-springdoc:build
+./gradlew :jsonapi-java-springdoc:build -PspringTestVersion=current
 ```
 
 Gradle resolves the pinned Core snapshot automatically.
