@@ -35,15 +35,21 @@ jobs:
       - name: Verify current Spring adapter compatibility
         if: matrix.spring-test-version == 'current'
         run: ./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build -PspringTestVersion=current
-      # Only main and same-repository PRs are trusted; fork PRs skip all Sonar steps.
+      # Trust main, release App tags and same-repository PRs.
       - name: Sonar Scan (trusted Java 21 path)
-        if: matrix.spring-test-version == 'minimum' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: >-
+          matrix.spring-test-version == 'minimum' &&
+          (github.event_name == 'push' || github.event_name == 'release' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
         run: ./gradlew sonar
       # The free-tier Quality Gate can pass with new smells; fail closed on the Issues API.
       - name: Verify zero new-code Sonar issues
-        if: matrix.spring-test-version == 'minimum' && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+        if: >-
+          matrix.spring-test-version == 'minimum' &&
+          (github.event_name == 'push' || github.event_name == 'release' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
