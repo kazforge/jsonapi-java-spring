@@ -2,8 +2,10 @@ name: Java CI
 
 on:
   pull_request:
-  push:
-    branches: [main]
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: true
 
 permissions:
   contents: read

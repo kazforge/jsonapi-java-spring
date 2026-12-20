@@ -7,6 +7,13 @@ on:
 permissions: {}
 
 jobs:
+  java-ci:
+    uses: ./.github/workflows/build.yml
+    permissions:
+      contents: read
+    secrets:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
@@ -35,6 +42,18 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app.outputs.token }}
+
+  snapshot:
+    needs: [java-ci, release-please]
+    if: >-
+      needs.release-please.outputs.release_created != 'true'
+    uses: ./.github/workflows/snapshots.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    secrets:
+      CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+      CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
 
   publish:
     name: Build, sign, and publish to Maven Central
