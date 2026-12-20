@@ -5,16 +5,19 @@ are recorded in [ADR 0006](adr/0006-independent-spring-release-lifecycle.md).
 
 ## Release flow
 
-1. The [Release workflow](../.github/workflows/release.yml) runs on main.
-   release-please maintains a release PR with the root version, manifest and changelog
+1. On pushes to `main`, the [Release workflow](../.github/workflows/release.yml) runs
+   Release Please to maintain a release PR with the root version, manifest and changelog
    and updates the Spring versions in the installation guide. To request a specific version,
    keep `Release-As: <version>` on its own line in the squash commit body on main.
    This opens a release PR without publishing artifacts. Review the generated version changes
    and release notes, and require green minimum/current CI and Sonar.
 2. Merge the release PR only when product readiness and documentation are approved.
    This creates the `v<version>` tag and GitHub Release.
-3. The publish job checks out that tag, builds and signs publications, attests primary
-   JAR provenance and its CycloneDX SBOM, then uploads the bundle for automatic Central publication.
+3. When `kazforge-release[bot]` publishes a stable GitHub Release, a separate run tests
+   the tagged commit with both Spring lanes. Once CI passes, the publish job
+   checks the tag, commit and project version. It builds and signs
+   publications, attests primary JAR provenance and SBOMs, and uploads the bundle for
+   automatic Central publication.
 
 Publish `com.kazforge:jsonapi-java-spring-webmvc` and `com.kazforge:jsonapi-java-spring-boot-starter`
 in one bundle. Each gets sources, Javadocs, POM, Gradle metadata, a signed `cyclonedx.json`
@@ -37,7 +40,13 @@ A GitHub Release or successful upload alone does not confirm Central availabilit
 ## Recovery
 
 - Release PR conflict: resolve against release-please's proposal and re-review the version.
-- Missing tag or GitHub Release after merge: re-run the Release workflow; do not tag manually.
-- Failed publication: inspect the Central deployment before retrying; re-run only the
-  failed publish job. Re-running the whole workflow skips an existing release.
-- Published artifacts and tags are immutable. Corrections require a new Spring version.
+- If Release Please failed before creating the tag or release, retry that job.
+
+For an existing tag, open the `Release` run triggered by the published GitHub Release.
+Check its upload log, the Central Portal and the version's coordinates on Maven Central.
+If you confirm nothing reached Central, fix the cause and choose **Re-run failed jobs**
+on that run. Leave the tag in place.
+
+Never repeat an upload that's pending, published or uncertain. Wait for pending deployments
+and resolve any uncertainty with Sonatype. If only docs failed, retry just that job.
+Published artifacts and tags are immutable. Corrections require a new Spring version.
