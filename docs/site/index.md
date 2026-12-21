@@ -7,7 +7,7 @@ description: "Choose the Spring Boot starter or standalone WebMVC adapter for JS
 
 Use `@JsonApiEndpoint` to serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from selected
 Spring MVC controllers or methods. The adapter handles media negotiation, request binding and
-response documents through [jsonapi-java Core](https://jsonapi.kazforge.com/core/1.1.0/).
+response documents through [jsonapi-java Core](https://jsonapi.kazforge.com/core/1.2.0/).
 Other endpoints keep their usual Spring MVC behavior.
 
 ## Release status {#release-status}
@@ -20,7 +20,7 @@ Current release: **[1.1.0][current-release]**.
 
 <!-- x-release-please-end -->
 
-Both Spring artifacts are on [Maven Central](https://central.sonatype.com/namespace/com.kazforge)
+The starter and adapter are on [Maven Central](https://central.sonatype.com/namespace/com.kazforge)
 and are versioned independently of Core. Before 1.0, minor releases may introduce breaking changes;
 patch releases do not.
 
@@ -31,6 +31,8 @@ patch releases do not.
 | `jsonapi-java-spring-boot-starter` | **Spring Boot servlet MVC:** the starter includes the matching adapter and configures it with Boot's Jackson 3 mapper. |
 | `jsonapi-java-spring-webmvc` | **Standalone WebMVC:** supply your own `JsonApi` runtime and register the adapter in your MVC configuration. No Boot or Jackson dependency is required by the adapter itself. |
 
+To add OpenAPI 3.1 documentation to a Boot application, see [OpenAPI with Springdoc](springdoc.md).
+
 ## Compatibility {#compatibility}
 
 | Requirement | Verified baseline |
@@ -40,7 +42,7 @@ patch releases do not.
 | Validation API | Jakarta Validation 3.1 |
 | Spring Boot (starter) | **4.1.x** (minimum **4.1.2**) |
 | Spring Framework (standalone WebMVC) | **7.0.x** (minimum **7.0.9**) |
-| Verified Core baseline (`jsonapi-java-*`) | **1.1.0** (included transitively) |
+| Verified Core baseline (`jsonapi-java-*`) | **1.2.0** (included transitively) |
 | Jackson 3 runtime (`jsonapi-java-jackson3`) | `jackson-databind` **3.1.7+** |
 
 ## Application boundaries {#application-boundaries}

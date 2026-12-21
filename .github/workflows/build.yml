@@ -34,7 +34,7 @@ jobs:
         run: ./gradlew clean spotlessCheck build
       - name: Verify current Spring adapter compatibility
         if: matrix.spring-test-version == 'current'
-        run: ./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build -PspringTestVersion=current
+        run: ./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build :jsonapi-java-springdoc:build -PspringTestVersion=current
       # Trust main, release App tags and same-repository PRs.
       - name: Sonar Scan (trusted Java 21 path)
         if: >-

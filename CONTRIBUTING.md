@@ -16,7 +16,7 @@ For source or build changes, run:
 For changes to MVC wiring or Spring dependencies, also run the current-version leg from [Java CI](.github/workflows/build.yml):
 
 ```bash
-./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build -PspringTestVersion=current
+./gradlew :jsonapi-java-spring-webmvc:build :examples:boot-webmvc:build :jsonapi-java-springdoc:build -PspringTestVersion=current
 ```
 
 For Markdown-only changes, check headings, links, and examples. All applicable CI checks must pass.
