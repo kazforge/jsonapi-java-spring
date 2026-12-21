@@ -7,38 +7,7 @@ application {
     mainClass.set("com.kazforge.jsonapi.example.boot.ArticleApplication")
 }
 
-val springTestVersion = providers.gradleProperty("springTestVersion").orNull
-val bootBom =
-    when (springTestVersion) {
-        null -> libs.boot.default.bom
-        "minimum" -> libs.boot.bom
-        "current" -> libs.boot.current.bom
-        else -> error("springTestVersion must be minimum or current")
-    }
-val bootExpectedVersion =
-    when (springTestVersion) {
-        null -> {
-            libs.versions.boot.default
-                .get()
-        }
-
-        "minimum" -> {
-            libs.versions.boot.minimum
-                .get()
-        }
-
-        "current" -> {
-            libs.versions.boot.current
-                .get()
-        }
-
-        else -> {
-            error("springTestVersion must be minimum or current")
-        }
-    }
-
 dependencies {
-    implementation(platform(bootBom))
     implementation(project(":jsonapi-java-spring-boot-starter"))
     testImplementation(libs.boot.test)
     testImplementation(libs.spring.test)
@@ -46,5 +15,7 @@ dependencies {
 }
 
 tasks.test {
-    systemProperty("boot.expectedVersion", bootExpectedVersion)
+    val bootLane = providers.gradleProperty("springTestVersion").getOrElse("default")
+    val expectedBoot = versionCatalogs.named("libs").findVersion("boot-$bootLane").get()
+    systemProperty("boot.expectedVersion", expectedBoot.requiredVersion)
 }
