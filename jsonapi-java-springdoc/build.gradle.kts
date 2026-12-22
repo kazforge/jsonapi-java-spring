@@ -6,8 +6,19 @@ plugins {
 
 description = "OpenAPI 3.1 schemas for JSON:API endpoints in Spring MVC."
 
-val current = providers.gradleProperty("springTestVersion").orNull == "current"
-val testBoot = if (current) libs.boot.current.bom else libs.boot.bom
+val springTestVersion = providers.gradleProperty("springTestVersion").orNull
+val current = springTestVersion == "current"
+val testBoot =
+    when (springTestVersion) {
+        // Match the starter's published default when no lane is selected.
+        null -> libs.boot.default.bom
+
+        "minimum" -> libs.boot.bom
+
+        "current" -> libs.boot.current.bom
+
+        else -> error("springTestVersion must be minimum or current")
+    }
 val testSpringdoc = if (current) libs.springdoc.current.webmvc else libs.springdoc.webmvc
 
 dependencies {
