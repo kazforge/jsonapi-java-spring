@@ -14,7 +14,11 @@ jsonapi = "1.2.0"
 spring-minimum = "7.0.9"
 # Test-only forward compatibility target.
 spring-current = "7.1.1"
+# Consumer compatibility floor; changes require a maintainer decision.
 boot-minimum = "4.1.2"
+# Published starter default; selected to keep the managed Tomcat line patched.
+boot-default = "4.1.4"
+# Test-only forward compatibility target.
 boot-current = "4.2.1"
 # Springdoc 3.2.1 is the first release with Swagger Core 3 and Jackson 3.
 springdoc-minimum = "3.2.1"
@@ -46,6 +50,7 @@ openapi-parser = { module = "io.openapiprocessor:openapi-parser", version = "202
 spring-test = { module = "org.springframework:spring-test", version.ref = "spring-minimum" }
 spring-current-bom = { module = "org.springframework:spring-framework-bom", version.ref = "spring-current" }
 boot-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "boot-minimum" }
+boot-default-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "boot-default" }
 boot-current-bom = { module = "org.springframework.boot:spring-boot-dependencies", version.ref = "boot-current" }
 boot-webmvc = { module = "org.springframework.boot:spring-boot-starter-webmvc" }
 boot-validation = { module = "org.springframework.boot:spring-boot-starter-validation" }

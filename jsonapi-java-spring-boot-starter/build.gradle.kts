@@ -6,8 +6,17 @@ plugins {
 
 description = "JSON:API WebMVC auto-configuration for Spring Boot with Jackson 3."
 
+val springTestVersion = providers.gradleProperty("springTestVersion").orNull
+val bootBom =
+    when (springTestVersion) {
+        null -> libs.boot.default.bom
+        "minimum" -> libs.boot.bom
+        "current" -> libs.boot.current.bom
+        else -> error("springTestVersion must be minimum or current")
+    }
+
 dependencies {
-    api(platform(libs.boot.bom))
+    api(platform(bootBom))
     api(project(":jsonapi-java-spring-webmvc"))
     api(libs.jsonapi.jackson3)
     api(libs.boot.webmvc)
