@@ -1,0 +1,538 @@
+package com.kazforge.jsonapi.spring.springdoc;
+
+import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
+import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
+import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
+import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
+import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
+import com.kazforge.jsonapi.spring.webmvc.request.*;
+import io.swagger.v3.core.util.AnnotationsUtils;
+import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.core.util.ModelCopy;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.Operation;
+import io.swagger.v3.oas.models.SpecVersion;
+import io.swagger.v3.oas.models.media.Content;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.Schema;
+import io.swagger.v3.oas.models.responses.ApiResponses;
+import jakarta.validation.Validator;
+import java.lang.reflect.Type;
+import java.util.*;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
+import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
+import org.springdoc.core.models.MethodAttributes;
+import org.springdoc.core.properties.SpringDocConfigProperties;
+import org.springdoc.core.service.GenericResponseService;
+import org.springdoc.core.utils.SpringDocAnnotationsUtils;
+import org.springframework.core.MethodParameter;
+import org.springframework.core.PriorityOrdered;
+import org.springframework.core.ResolvableType;
+import org.springframework.core.annotation.AnnotatedElementUtils;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
+import org.springframework.web.method.HandlerMethod;
+
+record Documents(
+    JsonApi runtime,
+    Validator validator,
+    SpringDocConfigProperties config,
+    GenericResponseService responseService)
+    implements GlobalOperationComponentsCustomizer {
+  private static final System.Logger LOGGER = System.getLogger(Documents.class.getName());
+
+  @Override
+  public Operation customize(Operation operation, HandlerMethod handler) {
+    return operation;
+  }
+
+  @Override
+  public Operation customize(Operation operation, Components components, HandlerMethod handler) {
+    return project(operation, components, handler, false);
+  }
+
+  private Operation project(
+      Operation operation, Components components, HandlerMethod handler, boolean errorBodies) {
+    var endpoint = JsonApiHandlers.findEndpoint(handler);
+    if (endpoint == null || !config.isOpenapi31()) {
+      return operation;
+    }
+    var mapping = handler.getMethodAnnotation(RequestMapping.class);
+    if (mapping == null || mapping.method().length == 0) {
+      return skip(operation, handler, "Unresolved HTTP method");
+    }
+    var body =
+        Arrays.stream(handler.getMethodParameters())
+            .filter(parameter ->
+                parameter.hasParameterAnnotation(
+                    org.springframework.web.bind.annotation.RequestBody.class))
+            .findFirst()
+            .orElse(null);
+    boolean linkage = endpoint.primaryDataContext() == PrimaryDataContext.RELATIONSHIP;
+    if (!supported(mapping.method(), body, linkage)) {
+      return skip(operation, handler, "Unsupported method or request body");
+    }
+    try {
+      var staged = ModelCopy.deepCopy(operation);
+      var schemas = new WireSchemas(runtime, validator, components);
+      var attributes = mediaTypes(handler);
+      responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      if (errorBodies) {
+        schemas.publish();
+        return staged;
+      }
+      var method = mapping.method()[0];
+      var request = staged.getRequestBody();
+      if (body != null && request != null && request.get$ref() == null) {
+        var type = body.getGenericParameterType();
+        request.setContent(
+            merge(
+                request.getContent(),
+                type,
+                requestOverrides(handler, body, attributes),
+                () ->
+                    linkage
+                        ? WireSchemas.linkage(type)
+                        : input(schemas, endpoint, handler, method, body)));
+      }
+      protocolErrors(staged.getResponses(), schemas, endpoint, method, body != null);
+      queryParameters(staged, handler, schemas);
+      if (!schemas.notes.isEmpty()) {
+        LOGGER.log(
+            System.Logger.Level.DEBUG,
+            () ->
+                "JSON:API schema for "
+                    + handler.getShortLogMessage()
+                    + ": "
+                    + String.join(", ", schemas.notes));
+      }
+      schemas.publish();
+      return staged;
+    } catch (UnsupportedOperationException ex) {
+      return skip(
+          operation,
+          handler,
+          Objects.requireNonNullElse(ex.getMessage(), "Unsupported JSON:API mapping"));
+    } catch (RuntimeException ex) {
+      LOGGER.log(
+          System.Logger.Level.WARNING,
+          () -> "Failed to generate JSON:API schema for " + handler.getShortLogMessage(),
+          ex);
+      return operation;
+    }
+  }
+
+  private static boolean supported(
+      RequestMethod[] methods, @Nullable MethodParameter body, boolean linkage) {
+    if (body == null) {
+      return methods.length == 1
+          && (methods[0] == RequestMethod.GET || methods[0] == RequestMethod.DELETE);
+    }
+    if (linkage) {
+      return Arrays.stream(methods)
+          .allMatch(method ->
+              LinkageBody.supports(
+                  HttpMethod.valueOf(method.name()), body.getGenericParameterType()));
+    }
+    return methods.length == 1
+        && (methods[0] == RequestMethod.POST || methods[0] == RequestMethod.PATCH);
+  }
+
+  private static Schema<?> input(
+      WireSchemas schemas,
+      JsonApiEndpoint endpoint,
+      HandlerMethod handler,
+      RequestMethod method,
+      MethodParameter body) {
+    var use = method == RequestMethod.POST ? Use.CREATE_READ : Use.TYPED_PATCH;
+    var description = schemas.resolve(ResolvableType.forMethodParameter(body), use);
+    if (use == Use.TYPED_PATCH) {
+      var target = handler.getMethodAnnotation(JsonApiPatchTarget.class);
+      if (target == null || !description.resourceType().equals(target.value())) {
+        throw new UnsupportedOperationException("Missing or mismatched PATCH target");
+      }
+    }
+    return schemas.request(description, body, endpoint.allowClientGeneratedIds());
+  }
+
+  private Stream<ApiResponse> declaredResponses(HandlerMethod handler) {
+    var operation = handler.getMethodAnnotation(io.swagger.v3.oas.annotations.Operation.class);
+    var responses = responseService.getApiResponses(handler.getMethod()).stream();
+    if (handler.getMethod().getDeclaringClass() != handler.getBeanType()) {
+      responses =
+          Stream.concat(
+              responses,
+              AnnotatedElementUtils.findMergedRepeatableAnnotations(
+                  handler.getBeanType(), ApiResponse.class)
+                  .stream());
+    }
+    return operation == null
+        ? responses
+        : Stream.concat(responses, Arrays.stream(operation.responses()));
+  }
+
+  // A copied exception response and an application replacement can have identical DTO
+  // references. Translate inferred bodies before application customizers make that choice.
+  record ExceptionResponses(Documents documents)
+      implements GlobalOperationComponentsCustomizer, PriorityOrdered {
+    @Override
+    public int getOrder() {
+      return HIGHEST_PRECEDENCE;
+    }
+
+    @Override
+    public Operation customize(Operation operation, HandlerMethod handler) {
+      return operation;
+    }
+
+    @Override
+    public Operation customize(Operation operation, Components components, HandlerMethod handler) {
+      if (operation.getResponses() == null
+          || operation.getResponses().entrySet().stream().noneMatch(Documents::errorBody)) {
+        return operation;
+      }
+      return documents.project(operation, components, handler, true);
+    }
+  }
+
+  private static boolean errorBody(
+      Map.Entry<String, io.swagger.v3.oas.models.responses.ApiResponse> entry) {
+    return errorStatus(entry.getKey()) && entry.getValue().getContent() != null;
+  }
+
+  private static boolean errorStatus(String code) {
+    return code.startsWith("4") || code.startsWith("5");
+  }
+
+  private void responses(
+      ApiResponses responses,
+      HandlerMethod handler,
+      WireSchemas schemas,
+      boolean linkage,
+      MethodAttributes attributes,
+      boolean errorBodies) {
+    var declared = ResolvableType.forMethodParameter(handler.getReturnType());
+    boolean dynamic = declared.resolve() == ResponseEntity.class;
+    var type = dynamic ? declared.getGeneric(0) : declared;
+    boolean errors = type.resolve() == JsonApiErrorResponse.class;
+    var declarations =
+        declaredResponses(handler).collect(Collectors.groupingBy(ApiResponse::responseCode));
+    // Springdoc supplies the exception type and the default status for dynamic responses.
+    if (errorBodies) {
+      responseService.build(new Components(), handler, new Operation(), attributes);
+    } else {
+      prepareStatus(
+          handler, responses, attributes, dynamic && !declarations.containsKey("200"), errors);
+    }
+    Supplier<Schema<?>> success =
+        linkage ? () -> WireSchemas.linkage(type.getType()) : () -> schemas.response(type);
+    var produces = attributes.getMethodProduces();
+    for (var entry : responses.entrySet()) {
+      if (errorBody(entry) != errorBodies) {
+        continue;
+      }
+      var code = entry.getKey();
+      var result = entry.getValue();
+      var annotations = declarations.getOrDefault(code, List.of());
+      boolean error = errors || errorStatus(code);
+      var source = inferredType(entry, type, error, annotations.isEmpty(), attributes);
+      if (source != null) {
+        var overrides =
+            explicitMedia(
+                annotations.stream().flatMap(response -> Arrays.stream(response.content())),
+                produces);
+        result.setContent(
+            merge(result.getContent(), source, overrides, error ? schemas::errors : success));
+      }
+    }
+  }
+
+  private void prepareStatus(
+      HandlerMethod handler,
+      ApiResponses responses,
+      MethodAttributes attributes,
+      boolean dynamic,
+      boolean errors) {
+    if (responseService.evaluateResponseStatus(handler.getMethod(), handler.getBeanType(), true)
+        != null) {
+      return;
+    }
+    // Springdoc omits the default success when only errors are declared.
+    boolean missing =
+        !errors && responses.keySet().stream().noneMatch(code -> code.startsWith("2"));
+    if (missing) {
+      responses.addApiResponse(
+          "200", new io.swagger.v3.oas.models.responses.ApiResponse().description("OK"));
+    }
+    var range = errors ? "default" : "2XX";
+    var ok = responses.get("200");
+    if (!dynamic || ok == null || responses.containsKey(range)) {
+      return;
+    }
+    if (!missing) {
+      var inferred = responseService.build(new Components(), handler, new Operation(), attributes);
+      if (!same(ok, inferred.get("200"))) {
+        return;
+      }
+    }
+    responses.remove("200");
+    ok.setDescription(
+        errors ? "Application error" : "Successful response (status selected by controller)");
+    responses.addApiResponse(range, ok);
+  }
+
+  // Return the type whose inferred schema may be translated, or null for an application-owned body.
+  private static @Nullable Type inferredType(
+      Map.Entry<String, io.swagger.v3.oas.models.responses.ApiResponse> entry,
+      ResolvableType type,
+      boolean error,
+      boolean undeclared,
+      MethodAttributes attributes) {
+    var code = entry.getKey();
+    var result = entry.getValue();
+    if (result.get$ref() != null || code.equals("204")) {
+      return null;
+    }
+    var content = result.getContent();
+    if (error) {
+      return attributes.getGenericMapResponse().containsKey(code)
+          ? JsonApiErrorResponse.class
+          : type.getType();
+    }
+    if (!code.startsWith("2") || type.resolve() == void.class || type.resolve() == Void.class) {
+      return null;
+    }
+    // A new success description alone leaves the inferred body intact.
+    if (undeclared && content != null && customMedia(content, attributes.getMethodProduces())) {
+      return null;
+    }
+    return type.getType();
+  }
+
+  private static boolean customMedia(Content content, String[] produces) {
+    return content.entrySet().stream()
+        .anyMatch(entry ->
+            entry.getValue().getSchema() != null
+                && !Arrays.asList(produces).contains(entry.getKey()));
+  }
+
+  private static boolean same(@Nullable Object left, @Nullable Object right) {
+    var mapper = Json31.mapper();
+    return mapper.valueToTree(left).equals(mapper.valueToTree(right));
+  }
+
+  private MethodAttributes mediaTypes(HandlerMethod handler) {
+    var attributes =
+        new MethodAttributes(
+            config.getDefaultConsumesMediaType(),
+            config.getDefaultProducesMediaType(),
+            Locale.getDefault());
+    var controller =
+        AnnotatedElementUtils.findMergedAnnotation(handler.getBeanType(), RequestMapping.class);
+    if (controller != null) {
+      attributes.setClassConsumes(controller.consumes());
+      attributes.setClassProduces(controller.produces());
+    }
+    attributes.calculateConsumesProduces(handler.getMethod());
+    return attributes;
+  }
+
+  private static Set<String> requestOverrides(
+      HandlerMethod handler, MethodParameter body, MethodAttributes attributes) {
+    var operation = handler.getMethodAnnotation(io.swagger.v3.oas.annotations.Operation.class);
+    var bodies =
+        Stream.of(
+                body.getParameterAnnotation(RequestBody.class),
+                handler.getMethodAnnotation(RequestBody.class),
+                operation == null ? null : operation.requestBody())
+            .filter(Objects::nonNull)
+            .toList();
+    var parameter = body.getParameterAnnotation(Parameter.class);
+    var schema = body.getParameterAnnotation(io.swagger.v3.oas.annotations.media.Schema.class);
+    if (bodies.stream().anyMatch(request -> !request.ref().isBlank())
+        || (parameter != null
+            && (!parameter.ref().isBlank() || Scalars.replacesSchema(parameter.schema())))
+        || Scalars.replacesSchema(schema)) {
+      return Set.of(JsonApi.MEDIA_TYPE, "application/json", "*/*");
+    }
+    var content = bodies.stream().flatMap(request -> Arrays.stream(request.content()));
+    if (parameter != null) {
+      content = Stream.concat(content, Arrays.stream(parameter.content()));
+    }
+    return explicitMedia(content, attributes.getMethodConsumes());
+  }
+
+  private static Set<String> explicitMedia(
+      Stream<io.swagger.v3.oas.annotations.media.Content> content, String[] defaults) {
+    var media = new HashSet<String>();
+    content
+        .filter(entry ->
+            AnnotationsUtils.hasSchemaAnnotation(entry.schema())
+                || AnnotationsUtils.hasArrayAnnotation(entry.array())
+                || entry.schemaProperties().length > 0)
+        .forEach(entry -> {
+          if (entry.mediaType().isBlank()) {
+            Collections.addAll(media, defaults);
+          } else {
+            media.add(entry.mediaType());
+          }
+        });
+    return media;
+  }
+
+  private static void protocolErrors(
+      ApiResponses responses,
+      WireSchemas schemas,
+      JsonApiEndpoint endpoint,
+      RequestMethod method,
+      boolean hasBody) {
+    boolean linkage = endpoint.primaryDataContext() == PrimaryDataContext.RELATIONSHIP;
+    // All matched requests pass through query parsing and Accept negotiation.
+    var statuses = EnumSet.of(HttpStatus.BAD_REQUEST, HttpStatus.NOT_ACCEPTABLE);
+    if (hasBody) {
+      statuses.add(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+    }
+    if (!linkage && method == RequestMethod.PATCH) {
+      statuses.add(HttpStatus.CONFLICT);
+    }
+    if (!linkage && method == RequestMethod.POST && !endpoint.allowClientGeneratedIds()) {
+      statuses.add(HttpStatus.FORBIDDEN);
+    }
+    for (var status : statuses) {
+      var media = new MediaType().schema(schemas.errors());
+      var content = new Content().addMediaType(JsonApi.MEDIA_TYPE, media);
+      responses.putIfAbsent(
+          Integer.toString(status.value()),
+          new io.swagger.v3.oas.models.responses.ApiResponse()
+              .description(status.getReasonPhrase())
+              .content(content));
+    }
+  }
+
+  // A vendor example may sit beside Springdoc's default JSON entry. Replace only
+  // inferred schemas, retaining media metadata and any other explicit representations.
+  private static Content merge(
+      @Nullable Content existing, Type type, Set<String> overrides, Supplier<Schema<?>> wire) {
+    var content = existing == null ? new Content() : existing;
+    var media = content.get(JsonApi.MEDIA_TYPE);
+    if (media != null
+        && !overrides.contains(JsonApi.MEDIA_TYPE)
+        && generated(media.getSchema(), type)) {
+      media.setSchema(wire.get());
+    }
+    for (String key : List.of("application/json", "*/*")) {
+      var candidate = content.get(key);
+      if (overrides.contains(key) || candidate == null || !generated(candidate.getSchema(), type)) {
+        continue;
+      }
+      content.remove(key);
+      if (media == null) {
+        media = candidate.schema(wire.get());
+        content.addMediaType(JsonApi.MEDIA_TYPE, media);
+      } else {
+        inheritMetadata(media, candidate);
+      }
+    }
+    if (content.isEmpty() && !overrides.contains(JsonApi.MEDIA_TYPE)) {
+      content.addMediaType(JsonApi.MEDIA_TYPE, new MediaType().schema(wire.get()));
+    }
+    return content;
+  }
+
+  private static void inheritMetadata(MediaType vendor, MediaType fallback) {
+    // OpenAPI permits either a single example or named examples.
+    if (!vendor.getExampleSetFlag()) {
+      vendor.setExamples(mergeMissing(vendor.getExamples(), fallback.getExamples()));
+      if (vendor.getExamples() == null && fallback.getExampleSetFlag()) {
+        vendor.setExample(fallback.getExample());
+      }
+    }
+    vendor.setEncoding(mergeMissing(vendor.getEncoding(), fallback.getEncoding()));
+    vendor.setExtensions(mergeMissing(vendor.getExtensions(), fallback.getExtensions()));
+  }
+
+  private static <T> @Nullable Map<String, T> mergeMissing(
+      @Nullable Map<String, T> vendor, @Nullable Map<String, T> fallback) {
+    if (fallback == null) {
+      return vendor;
+    }
+    if (vendor == null) {
+      return fallback;
+    }
+    var merged = new LinkedHashMap<>(fallback);
+    merged.putAll(vendor);
+    return merged;
+  }
+
+  private static boolean generated(@Nullable Schema<?> schema, Type type) {
+    if (schema == null) {
+      return true;
+    }
+    var original =
+        SpringDocAnnotationsUtils.extractSchema(
+            new Components(), type, null, null, SpecVersion.V31);
+    return same(schema, original);
+  }
+
+  private static void queryParameters(
+      Operation operation, HandlerMethod handler, WireSchemas schemas) {
+    var parameters = new ArrayList<io.swagger.v3.oas.models.parameters.Parameter>();
+    if (operation.getParameters() != null) {
+      parameters.addAll(operation.getParameters());
+    }
+    for (var parameter : handler.getMethodParameters()) {
+      boolean query = parameter.hasParameterAnnotation(JsonApiQueryParams.class);
+      if (!query && parameter.getParameterType() != JsonApiRequestContext.class) {
+        continue;
+      }
+      parameters.removeIf(generatedParameter ->
+          "query".equals(generatedParameter.getIn())
+              && parameter.getParameter().getName().equals(generatedParameter.getName())
+              && generatedParameter.getSchema() != null
+              && ("#/components/schemas/" + parameter.getParameterType().getSimpleName())
+                  .equals(generatedParameter.getSchema().get$ref())
+              && generatedParameter.getDescription() == null
+              && generatedParameter.getExample() == null
+              && generatedParameter.getExamples() == null);
+      if (query) {
+        schemas.query(parameters, parameter, hiddenQueries(handler));
+      }
+    }
+    operation.setParameters(parameters.isEmpty() ? null : parameters);
+  }
+
+  private static Set<String> hiddenQueries(HandlerMethod handler) {
+    var declared =
+        AnnotatedElementUtils.findMergedRepeatableAnnotations(handler.getMethod(), Parameter.class)
+            .stream();
+    var operation = handler.getMethodAnnotation(io.swagger.v3.oas.annotations.Operation.class);
+    if (operation != null) {
+      declared = Stream.concat(declared, Arrays.stream(operation.parameters()));
+    }
+    return declared
+        .filter(Parameter::hidden)
+        .filter(p -> p.in() == ParameterIn.QUERY || p.in() == ParameterIn.DEFAULT)
+        .map(Parameter::name)
+        .collect(Collectors.toSet());
+  }
+
+  private static Operation skip(Operation operation, HandlerMethod handler, String reason) {
+    LOGGER.log(
+        System.Logger.Level.WARNING,
+        () -> "Skipping JSON:API schema for " + handler.getShortLogMessage() + ": " + reason);
+    return operation;
+  }
+}

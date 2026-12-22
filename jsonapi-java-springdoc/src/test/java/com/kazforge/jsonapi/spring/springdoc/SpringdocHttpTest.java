@@ -1,0 +1,746 @@
+package com.kazforge.jsonapi.spring.springdoc;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import com.kazforge.jsonapi.api.JsonApi;
+import com.networknt.schema.SchemaLocation;
+import com.networknt.schema.SchemaRegistry;
+import com.networknt.schema.dialect.Dialects;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.*;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestInstance;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springdoc.webmvc.api.OpenApiWebMvcResource;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootVersion;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootTest(
+    classes = SpringdocTestApplication.class,
+    properties = "logging.level.com.kazforge.jsonapi.spring.springdoc=DEBUG",
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ExtendWith(OutputCaptureExtension.class)
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class SpringdocHttpTest {
+  @LocalServerPort int port;
+
+  @Autowired JsonMapper mapper;
+  private final HttpClient client = HttpClient.newHttpClient();
+  JsonNode spec;
+  private final SchemaRegistry schemas = SchemaRegistry.withDialect(Dialects.getDraft202012());
+
+  @BeforeAll
+  void read() throws Exception {
+    spec = exchange("GET", "/v3/api-docs", null, 200);
+    validateOpenApi(spec);
+  }
+
+  private void validateOpenApi(JsonNode document) throws IOException {
+    try (var source = getClass().getResourceAsStream("/openapi/3.1/schema/2025-09-15")) {
+      assertNotNull(source);
+      assertEquals(List.of(), schemas.getSchema(source).validate(document));
+    }
+    // The OpenAPI document schema deliberately leaves Schema Objects to their own dialect.
+    var meta = schemas.getSchema(SchemaLocation.of("https://json-schema.org/draft/2020-12/schema"));
+    for (var schema : document.findValues("schema")) {
+      assertEquals(List.of(), meta.validate(schema));
+    }
+    for (var schema : document.at("/components/schemas")) {
+      assertEquals(List.of(), meta.validate(schema));
+    }
+    for (var ref : document.findValues("$ref")) {
+      var target = ref.asString();
+      assertTrue(
+          target.startsWith("#/") && !document.at(target.substring(1)).isMissingNode(), target);
+    }
+  }
+
+  private void checkPayload(String path, JsonNode body, boolean valid) {
+    var schema = jsonApi(spec.at(path)).path("schema");
+    if (schema.has("$ref")) {
+      schema = spec.at(schema.path("$ref").asString().substring(1));
+    }
+    assertTrue(schema.isObject(), path);
+    var errors = schemas.getSchema(schema).validate(body);
+    assertEquals(valid, errors.isEmpty(), () -> path + " " + errors);
+  }
+
+  @Test
+  void runsWithTheSelectedBootAndSpringdocVersions() {
+    assertEquals(System.getProperty("boot.expectedVersion"), SpringBootVersion.getVersion());
+    assertEquals(
+        System.getProperty("springdoc.expectedVersion"),
+        OpenApiWebMvcResource.class.getPackage().getImplementationVersion());
+  }
+
+  @Test
+  void diagnosticsStayInTheLog(CapturedOutput output) {
+    assertTrue(spec.findValues("x-jsonapi-unsupported").isEmpty());
+    assertTrue(spec.findValues("x-jsonapi-notes").isEmpty());
+    var log = output.getAll();
+    assertTrue(
+        log.lines()
+            .anyMatch(line -> line.contains("WARN") && line.contains("Controller#unsupported")));
+    assertFalse(log.contains("Controller#custom"));
+    assertTrue(log.contains("Unsupported relationship response"));
+    assertTrue(
+        log.lines()
+            .anyMatch(line -> line.contains("DEBUG") && line.contains("property codec or format")));
+    assertTrue(log.contains("verify Email"));
+  }
+
+  JsonNode exchange(String method, String path, @Nullable String body, int expected)
+      throws Exception {
+    String media =
+        path.startsWith("/ordinary") || path.startsWith("/v3")
+            ? "application/json"
+            : JsonApi.MEDIA_TYPE;
+    var request =
+        HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+            .timeout(Duration.ofSeconds(30))
+            .header("Accept", expected == 406 ? "text/plain" : media);
+    if (body != null) {
+      request.header("Content-Type", expected == 415 ? "application/json" : media);
+    }
+    request.method(
+        method,
+        body == null
+            ? HttpRequest.BodyPublishers.noBody()
+            : HttpRequest.BodyPublishers.ofString(body));
+    var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    assertEquals(expected, response.statusCode(), response.body());
+    if (expected == 204) {
+      assertTrue(response.body().isEmpty());
+      return mapper.nullNode();
+    }
+    assertTrue(response.headers().firstValue("content-type").orElseThrow().startsWith(media));
+    return mapper.readTree(response.body());
+  }
+
+  private static JsonNode jsonApi(JsonNode message) {
+    return message.path("content").path(JsonApi.MEDIA_TYPE);
+  }
+
+  private static void assertReference(String component, JsonNode message) {
+    assertEquals(
+        "#/components/schemas/" + component,
+        jsonApi(message).at("/schema/$ref").asString(),
+        message::toString);
+  }
+
+  private JsonNode payload(String path) {
+    return jsonApi(spec.at(path)).at("/schema/properties/data");
+  }
+
+  @Test
+  void namedGroupUsesTheSameConfiguredRuntime() throws Exception {
+    var group = exchange("GET", "/v3/api-docs/publishing", null, 200);
+    validateOpenApi(group);
+    var content = "/paths/~1articles/get/responses/200/content";
+    assertEquals(spec.at(content), group.at(content));
+    var resource = content + "/application~1vnd.api+json/schema/properties/data/items";
+    assertEquals(
+        "people",
+        group
+            .at(
+                resource
+                    + "/properties/relationships/properties/author/properties/data/properties/type/enum/0")
+            .asString());
+    assertEquals(
+        spec.at("/paths/~1articles~1{id}/patch/requestBody"),
+        group.at("/paths/~1articles~1{id}/patch/requestBody"));
+    assertFalse(group.at("/paths/~1ordinary").isMissingNode());
+    assertTrue(group.at("/paths/~1notes").isMissingNode());
+  }
+
+  @Test
+  void create() throws Exception {
+    var input = payload("/paths/~1articles/post/requestBody");
+    assertEquals("title", input.at("/properties/attributes/required/0").asString());
+    assertEquals(200, input.at("/properties/attributes/properties/title/maxLength").asInt());
+    var code = input.at("/properties/attributes/properties/code");
+    assertEquals(
+        List.of("^(?:[A-Z]+)$"),
+        code.findValues("pattern").stream().map(JsonNode::asString).toList());
+    assertEquals(7, input.at("/properties/attributes/properties/rating/maximum").asInt());
+    assertTrue(payload("/paths/~1articles/post/responses/201").isObject());
+    for (String attrs :
+        List.of(
+            "{}",
+            "{\"title\":\"  \"}",
+            "{\"title\":\"A\",\"rating\":8}",
+            "{\"title\":\"A\",\"code\":\"aa\"}")) {
+      exchange(
+          "POST",
+          "/articles",
+          "{\"data\":{\"type\":\"articles\",\"attributes\":" + attrs + "}}",
+          400);
+    }
+    exchange(
+        "POST",
+        "/articles",
+        "{\"data\":{\"type\":\"articles\",\"attributes\":{\"title\":\"Hello\",\"rating\":3,\"code\":\"ABC\"}}}",
+        201);
+    exchange(
+        "POST",
+        "/articles",
+        "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
+        403);
+  }
+
+  @Test
+  void patch() throws Exception {
+    var patch = spec.at("/paths/~1articles~1{id}/patch");
+    assertEquals("Edit an article", patch.path("description").asString());
+    assertEquals("Identity conflict", patch.at("/responses/409/description").asString());
+    assertEquals(
+        "42", jsonApi(patch.path("requestBody")).at("/examples/edit/value/data/id").asString());
+    assertTrue(payload("/paths/~1articles~1{id}/patch/responses/200").isObject());
+    var attrs = payload("/paths/~1articles~1{id}/patch/requestBody").at("/properties/attributes");
+    assertFalse(attrs.has("required"));
+    assertEquals(200, attrs.at("/properties/title/maxLength").asInt());
+    assertEquals(12, attrs.at("/properties/body/maxLength").asInt());
+    assertEquals("Short title", attrs.at("/properties/title/description").asString());
+    assertEquals("Text or null to clear", attrs.at("/properties/body/description").asString());
+    assertTrue(attrs.at("/properties/body/type").toString().contains("null"));
+    assertEquals("string", attrs.at("/properties/title/type").asString());
+    assertEquals("[A-Z]+", attrs.at("/properties/code/pattern").asString());
+    var prefix = "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":";
+    for (String attrsJson : List.of("{}", "{\"title\":\"longer than five\"}", "{\"body\":null}")) {
+      var request = prefix + attrsJson + "}}";
+      checkPayload("/paths/~1articles~1{id}/patch/requestBody", mapper.readTree(request), true);
+      var result = exchange("PATCH", "/articles/42", request, 200);
+      checkPayload("/paths/~1articles~1{id}/patch/responses/200", result, true);
+      assertEquals(attrsJson.contains("null"), result.at("/data/attributes/body").isNull());
+    }
+    for (String attrsJson :
+        List.of(
+            "{\"title\":null}",
+            "{\"title\":\"" + "x".repeat(201) + "\"}",
+            "{\"body\":\"" + "x".repeat(13) + "\"}")) {
+      var request = prefix + attrsJson + "}}";
+      checkPayload("/paths/~1articles~1{id}/patch/requestBody", mapper.readTree(request), false);
+      var error = exchange("PATCH", "/articles/42", request, 400);
+      checkPayload("/paths/~1articles~1{id}/patch/responses/400", error, true);
+    }
+  }
+
+  @Test
+  void classMappings() throws Exception {
+    var output =
+        payload("/paths/~1books/get/responses/200")
+            .at("/properties/attributes/properties/display-title");
+    assertTrue(output.isObject());
+    assertFalse(output.has("maxLength"));
+    assertFalse(output.has("pattern"));
+    assertEquals(
+        "News",
+        exchange("GET", "/books", null, 200).at("/data/attributes/display-title").asString());
+    var create = payload("/paths/~1books/post/requestBody").at("/properties/attributes");
+    assertEquals("display-title", create.at("/required/0").asString());
+    assertEquals(10, create.at("/properties/display-title/maxLength").asInt());
+    var prefix = "{\"data\":{\"type\":\"books\",\"id\":\"1\",\"attributes\":";
+    for (String attrs : List.of("{}", "{\"display-title\":\"Title\"}")) {
+      var request = prefix + attrs + "}}";
+      int status = attrs.equals("{}") ? 400 : 200;
+      checkPayload("/paths/~1books/post/requestBody", mapper.readTree(request), status == 200);
+      var response = exchange("POST", "/books", request, status);
+      checkPayload("/paths/~1books/post/responses/" + status, response, true);
+    }
+    var title = payload("/paths/~1titles~1{id}/patch/requestBody").at("/properties/attributes");
+    assertFalse(title.has("required"));
+    assertEquals("string", title.at("/properties/display-title/type").asString());
+    exchange("PATCH", "/titles/1", prefix + "{\"display-title\":\"Longer than ten\"}}}", 200);
+    exchange("PATCH", "/titles/1", prefix + "{\"display-title\":null}}}", 400);
+    var patch = payload("/paths/~1books~1{id}/patch/requestBody").at("/properties/attributes");
+    assertFalse(patch.has("required"));
+    assertEquals(4, patch.at("/properties/title/maxLength").asInt());
+    assertEquals("string", patch.at("/properties/summary/type").asString());
+    assertFalse(patch.at("/properties/summary").has("maxLength"));
+    for (String attrs : List.of("{}", "{\"title\":\"Book\",\"summary\":\"Hi\"}")) {
+      exchange("PATCH", "/books/1", prefix + attrs + "}}", 200);
+    }
+    for (String attrs :
+        List.of("{\"title\":null}", "{\"summary\":null}", "{\"title\":\"Title\"}")) {
+      exchange("PATCH", "/books/1", prefix + attrs + "}}", 400);
+    }
+  }
+
+  @Test
+  void listAndOrdinary() throws Exception {
+    var response = exchange("GET", "/articles", null, 200);
+    checkPayload("/paths/~1articles/get/responses/200", response, true);
+    assertEquals(1, response.at("/meta/total").asInt());
+    assertEquals("people", response.at("/data/0/relationships/author/data/type").asString());
+    var list = payload("/paths/~1articles/get/responses/200");
+    assertEquals("array", list.path("type").asString());
+    assertFalse(
+        list.at(
+                "/items/properties/relationships/properties/author/properties/data/additionalProperties")
+            .asBoolean(true));
+    var flat = exchange("GET", "/ordinary", null, 200);
+    assertEquals("News", flat.path("title").asString());
+    assertFalse(flat.has("data"));
+    assertTrue(spec.at("/components/schemas/Article/properties/title").isObject());
+    assertFalse(spec.at("/components/schemas/Article/properties").has("attributes"));
+    assertEquals(
+        "#/components/schemas/Article",
+        spec.at("/paths/~1ordinary/get/responses/200/content/*~1*/schema/$ref").asString());
+  }
+
+  @Test
+  void includedResourcesFollowTheConfiguredPolicy() throws Exception {
+    var response = exchange("GET", "/sections?include=lead.author", null, 200);
+    checkPayload("/paths/~1sections/get/responses/200", response, true);
+    assertEquals(2, response.path("included").size());
+    var links =
+        payload("/paths/~1sections/get/responses/200").at("/properties/relationships/properties");
+    assertTrue(links.has("lead"));
+    assertFalse(links.has("parent"));
+    assertEquals("1", response.at("/data/relationships/parent/data/id").asString());
+    assertEquals(List.of("articles", "people"), includedTypes("sections"));
+    assertEquals(List.of("books", "people"), includedTypes("articles"));
+    exchange("GET", "/sections?include=book", null, 400);
+  }
+
+  private List<String> includedTypes(String resource) {
+    var included =
+        spec.at(
+            "/paths/~1"
+                + resource
+                + "/get/responses/200/content/application~1vnd.api+json/schema/properties/included");
+    assertFalse(included.has("maxItems"));
+    return included
+        .at("/items/oneOf")
+        .valueStream()
+        .map(choice -> choice.at("/properties/type/enum/0").asString())
+        .sorted()
+        .toList();
+  }
+
+  @Test
+  void linkage() throws Exception {
+    var one = payload("/paths/~1author/get/responses/200");
+    assertEquals("object", one.path("type").asString());
+    assertEquals("people", exchange("GET", "/author", null, 200).at("/data/type").asString());
+    var replace = payload("/paths/~1author/patch/requestBody");
+    assertEquals(replace, payload("/paths/~1author/patch/responses/200"));
+    assertTrue(replace.path("type").toString().contains("null"));
+    var empty = exchange("PATCH", "/author", "{\"data\":null}", 200);
+    checkPayload("/paths/~1author/patch/responses/200", empty, true);
+    assertTrue(empty.path("data").isNull());
+    exchange("PATCH", "/author", "{\"data\":[]}", 400);
+    var many = payload("/paths/~1editors/get/responses/200");
+    assertEquals("array", many.path("type").asString());
+    assertEquals("string", many.at("/items/properties/id/type").asString());
+    var editors = exchange("GET", "/editors", null, 200);
+    checkPayload("/paths/~1editors/get/responses/200", editors, true);
+    assertTrue(editors.path("data").isEmpty());
+    for (String method : List.of("patch", "post", "delete")) {
+      var path = "/paths/~1editors/" + method;
+      assertEquals(many, payload(path + "/requestBody"));
+      assertEquals(many, payload(path + "/responses/2XX"));
+      var body =
+          method.equals("patch")
+              ? "{\"data\":[]}"
+              : "{\"data\":[{\"type\":\"people\",\"id\":\"1\",\"meta\":{\"n\":1}}]}";
+      assertEquals(
+          mapper.readTree(body), exchange(method.toUpperCase(Locale.ROOT), "/editors", body, 200));
+    }
+    exchange("PATCH", "/editors", "{\"data\":null}", 400);
+    assertFalse(spec.at("/paths/~1followers/post/responses/204").has("content"));
+    assertEquals(many, payload("/paths/~1followers/post/requestBody"));
+    exchange("POST", "/followers", "{\"data\":[]}", 204);
+  }
+
+  @Test
+  void errors() throws Exception {
+    var errors = spec.at("/components/schemas/JsonApi.ErrorDocument");
+    var item = errors.at("/properties/errors/items/properties");
+    assertEquals("string", item.at("/source/properties/pointer/type").asString());
+    assertEquals("string", item.at("/status/type").asString());
+    assertFalse(item.has("additionalMembers"));
+    assertFalse(errors.at("/properties").has("envelope"));
+    for (String path :
+        List.of(
+            "articles/post/responses/403",
+            "articles/post/responses/415",
+            "articles~1{id}/patch/responses/409",
+            "books~1{id}/patch/responses/409",
+            "editors/patch/responses/400",
+            "author/get/responses/406",
+            "denied/get/responses/403",
+            "unavailable/get/responses/default")) {
+      assertReference("JsonApi.ErrorDocument", spec.at("/paths/~1" + path));
+    }
+    assertFalse(spec.at("/paths/~1books/post/responses").has("403"));
+    assertFalse(spec.at("/paths/~1editors/patch/responses").has("409"));
+    assertFalse(spec.at("/paths/~1denied/get/responses").has("200"));
+    assertFalse(spec.at("/paths/~1unavailable/get/responses").has("503"));
+    assertEquals(1, spec.at("/paths/~1ordinary/get/responses").size());
+    assertEquals("PRIVATE", exchange("GET", "/denied", null, 403).at("/errors/0/code").asString());
+    exchange("GET", "/unavailable", null, 503);
+    exchange("GET", "/author", null, 406);
+    exchange("POST", "/articles", "{}", 415);
+    var conflict =
+        exchange("PATCH", "/articles/42", "{\"data\":{\"type\":\"articles\",\"id\":\"43\"}}", 409);
+    assertEquals("409", conflict.at("/errors/0/status").asString());
+  }
+
+  @Test
+  void overridesAndGaps() throws Exception {
+    assertReference("JsonApi.ErrorDocument", spec.at("/paths/~1unsupported/post/responses/400"));
+    var fallback = spec.at("/paths/~1unsupported/post/requestBody/content");
+    assertTrue(fallback.has("application/json"));
+    assertFalse(fallback.has(JsonApi.MEDIA_TYPE));
+    assertEquals(
+        "#/components/schemas/NewArticle",
+        fallback.at("/application~1json/schema/$ref").asString());
+    assertTrue(
+        spec.at("/paths/~1unsupported/post/responses/200/content/*~1*/schema/$ref").isString());
+    assertEquals(
+        "name",
+        payload("/paths/~1format/post/requestBody")
+            .at("/properties/attributes/required/0")
+            .asString());
+    exchange(
+        "POST",
+        "/format",
+        "{\"data\":{\"type\":\"articles\",\"id\":\"1\",\"attributes\":{\"count\":1,\"name\":\"News\"}}}",
+        200);
+    var value = exchange("GET", "/format", null, 200).at("/data/attributes/count");
+    assertEquals(mapper.valueToTree("9"), value);
+    var count =
+        payload("/paths/~1format/get/responses/200").at("/properties/attributes/properties/count");
+    assertFalse(count.has("type"));
+    assertEquals("Count as text", count.path("description").asString());
+    assertEquals(value, count.path("example"));
+    var earlier = spec.at("/paths/~1earlier/get/responses/200");
+    assertTrue(jsonApi(earlier).at("/examples/owned/value/app").asBoolean());
+    assertTrue(jsonApi(earlier).at("/schema/properties/data").isObject());
+    assertEquals("Current article", earlier.path("description").asString());
+    var custom = jsonApi(spec.at("/paths/~1custom/get/responses/200"));
+    assertEquals("Custom body", custom.at("/schema/description").asString());
+    assertTrue(custom.at("/examples/mine/value/data").isNull());
+    assertReference("JsonApiErrorResponse", spec.at("/paths/~1earlier/get/responses/422"));
+  }
+
+  @Test
+  void explicitSchemasAndRequiredMode() {
+    var customSuccess = spec.at("/paths/~1custom-success-schema/get/responses/200");
+    assertEquals("Application-owned article schema", customSuccess.path("description").asString());
+    assertEquals(
+        "#/components/schemas/Article",
+        customSuccess.at("/content/application~1json/schema/$ref").asString());
+    assertFalse(customSuccess.at("/content").has(JsonApi.MEDIA_TYPE));
+
+    var describedError = spec.at("/paths/~1described-error/get/responses/400");
+    assertEquals("Invalid article", describedError.path("description").asString());
+    assertReference("JsonApi.ErrorDocument", describedError);
+    for (String path : List.of("explicit", "operation")) {
+      var post = spec.at("/paths/~1" + path + "/post");
+      assertReference("Article", post.at("/responses/200"));
+      assertReference("NewArticle", post.path("requestBody"));
+    }
+    assertReference("JsonApiErrorResponse", spec.at("/paths/~1operation/post/responses/422"));
+    for (String endpoint : List.of("customized", "customized-error")) {
+      var error = spec.at("/paths/~1" + endpoint + "/get/responses/422");
+      assertEquals("Customized invalid", error.path("description").asString());
+      assertReference("JsonApiErrorResponse", error);
+      assertEquals(
+          "#/components/schemas/JsonApiErrorResponse",
+          spec.at("/paths/~1" + endpoint + "/get/responses/400/content/*~1*/schema/$ref")
+              .asString());
+    }
+    for (String message : List.of("requestBody", "responses/201")) {
+      var data = payload("/paths/~1documents/post/" + message);
+      assertFalse(data.path("properties").has("relationships"));
+      assertFalse(
+          data.path("required")
+              .valueStream()
+              .anyMatch(key -> key.asString().equals("relationships")));
+      var attributes = data.at("/properties/attributes/properties");
+      assertEquals("^[A-Z]+$", attributes.at("/requiredMode/pattern").asString());
+      assertFalse(attributes.has("hidden"));
+    }
+    var required =
+        payload("/paths/~1documents/post/requestBody").at("/properties/attributes/required");
+    assertEquals(
+        List.of("autoRequired", "legacy", "requiredMode"),
+        required.valueStream().map(JsonNode::asString).sorted().toList());
+  }
+
+  @Test
+  void relationshipPresenceAndLinkageNullabilityAreIndependent() throws Exception {
+    var path = "/paths/~1assignments/post/requestBody";
+    var links = payload(path).at("/properties/relationships");
+    assertEquals("[\"editor\"]", links.path("required").toString());
+    var request =
+        """
+        {"data":{"type":"articles","relationships":{"author":{"data":%s},"editor":{"data":null}}}}
+        """;
+    var author =
+        """
+        {"type":"people","id":"11111111-1111-4111-8111-111111111111"}
+        """;
+    var assigned = request.formatted(author);
+    checkPayload(path, mapper.readTree(assigned), true);
+    exchange("POST", "/assignments", assigned, 200);
+    var nullAuthor = request.formatted("null");
+    checkPayload(path, mapper.readTree(nullAuthor), false);
+    exchange("POST", "/assignments", nullAuthor, 400);
+  }
+
+  @Test
+  void patchReviewerCountsMatchMvcValidation() throws Exception {
+    var path = "/paths/~1authors~1{id}/patch/requestBody";
+    var linkage =
+        payload(path).at("/properties/relationships/properties/reviewers/properties/data");
+    var person = "{\"type\":\"people\",\"id\":\"00000000-0000-0000-0000-%012d\"}";
+    var reviewers = List.of(person.formatted(1), person.formatted(2), person.formatted(3));
+    for (int count = 0; count <= reviewers.size(); count++) {
+      var request =
+          """
+          {"data":{"type":"articles","id":"42","relationships":{"reviewers":{"data":[%s]}}}}
+          """
+              .formatted(String.join(",", reviewers.subList(0, count)));
+      boolean valid = count == 1 || count == 2;
+      exchange("PATCH", "/authors/42", request, valid ? 200 : 400);
+      checkPayload(path, mapper.readTree(request), valid);
+    }
+    assertEquals(1, linkage.path("minItems").asInt());
+    assertEquals(2, linkage.path("maxItems").asInt());
+  }
+
+  @Test
+  void mixedMediaOverridesAreIndependent() {
+    for (String message : List.of("requestBody", "responses/200")) {
+      var media = jsonApi(spec.at("/paths/~1manual/post/" + message));
+      assertEquals("vendor", media.at("/examples/shared/value").asString());
+      assertEquals("extra", media.at("/examples/extra/value").asString());
+      assertTrue(media.at("/schema/properties/data").isObject());
+    }
+    assertEquals(
+        "#/components/schemas/NewArticle",
+        spec.at("/paths/~1body-schema/post/requestBody/content/application~1json/schema/$ref")
+            .asString());
+    var path = "/paths/~1mixed/post";
+    var request = spec.at(path + "/requestBody/content");
+    var response = spec.at(path + "/responses/200/content");
+    assertEquals(
+        "#/components/schemas/NewArticle", request.at("/application~1xml/schema/$ref").asString());
+    assertEquals(
+        "#/components/schemas/NewArticle", request.at("/application~1json/schema/$ref").asString());
+    assertEquals(
+        "#/components/schemas/Article", response.at("/application~1json/schema/$ref").asString());
+    assertTrue(request.at("/application~1vnd.api+json/examples/input").isObject());
+    assertTrue(response.at("/application~1vnd.api+json/examples/output").isObject());
+    assertTrue(payload(path + "/requestBody").isObject(), request::toString);
+    assertTrue(payload(path + "/responses/200").isObject(), response::toString);
+  }
+
+  @Test
+  void applicationStatusesSurviveDynamicResponses() throws Exception {
+    var responses = spec.at("/paths/~1custom-status/get/responses");
+    assertEquals("Article found", responses.at("/200/description").asString());
+    assertFalse(responses.has("2XX"));
+    checkPayload(
+        "/paths/~1custom-status/get/responses/200",
+        exchange("GET", "/custom-status", null, 200),
+        true);
+    assertFalse(responses.at("/200/content").has("*/*"));
+    assertEquals(
+        "Other successes",
+        spec.at("/paths/~1custom-range/get/responses/2XX/description").asString());
+  }
+
+  @Test
+  void localExceptionHandlerResponse() throws Exception {
+    var body = exchange("GET", "/local-error", null, 400);
+    assertEquals("Invalid article", body.at("/errors/0/title").asString());
+    var response = spec.at("/paths/~1local-error/get/responses/400");
+    assertEquals("Invalid input", response.path("description").asString());
+    assertReference("JsonApi.ErrorDocument", response);
+    checkPayload("/paths/~1local-error/get/responses/400", body, true);
+    assertEquals(body, exchange("GET", "/owned-error", null, 400));
+    var owned = spec.at("/paths/~1owned-error/get/responses/400");
+    assertEquals("Application error", owned.path("description").asString());
+    assertEquals(
+        "#/components/schemas/JsonApiErrorResponse",
+        owned.at("/content/*~1*/schema/$ref").asString());
+  }
+
+  @Test
+  void unrelatedComponentsDoNotOverrideProjectedSchemas() throws Exception {
+    var group = exchange("GET", "/v3/api-docs/reserved", null, 200);
+    validateOpenApi(group);
+    assertEquals(1, group.at("/components/schemas/Article/properties/title/maxLength").asInt());
+    var operation = group.at("/paths/~1component-collision/get");
+    assertEquals(
+        mapper.valueToTree(List.of("PUBLIC", "PRIVATE")),
+        operation.at("/parameters/2/schema/enum"));
+    var responses = operation.path("responses");
+    var title =
+        jsonApi(responses.path("200"))
+            .at("/schema/properties/data/properties/attributes/properties/title");
+    assertEquals("string", title.path("type").asString());
+    assertFalse(title.has("maxLength"));
+    var reserved = group.at("/components/schemas/JsonApi.ErrorDocument");
+    assertEquals("string", reserved.at("/properties/unrelated/type").asString());
+    assertTrue(reserved.at("/properties/errors").isMissingNode());
+    var ref = jsonApi(responses.path("400")).at("/schema/$ref").asString();
+    assertNotEquals("#/components/schemas/JsonApi.ErrorDocument", ref);
+    var name = ref.substring("#/components/schemas/".length());
+    assertTrue(group.at("/components/schemas/" + name + "/properties/errors").isObject());
+  }
+
+  @Test
+  void queryAndDynamicStatus() throws Exception {
+    var create = spec.at("/paths/~1notes/post");
+    assertEquals("Create a note", create.path("summary").asString());
+    assertFalse(create.has("parameters"));
+    assertTrue(create.at("/responses/2XX").isObject());
+    var note = payload("/paths/~1notes/post/requestBody");
+    assertTrue(note.at("/properties/id").isObject());
+    assertFalse(note.path("required").toString().contains("id"));
+    assertEquals("[\"email\",\"subject\"]", note.at("/properties/attributes/required").toString());
+    var fields = note.at("/properties/attributes/properties");
+    assertEquals(1, fields.at("/subject/minLength").asInt());
+    assertEquals(2, fields.at("/subject/maxLength").asInt());
+    assertTrue(fields.path("subject").findValues("pattern").isEmpty());
+    assertTrue(fields.at("/state/anyOf").isArray());
+    assertEquals("^[a-z]+$", fields.at("/alias/pattern").asString());
+    assertEquals(15, fields.at("/alias/maxLength").asInt());
+    assertEquals("custom", fields.at("/alias/example").asString());
+    assertFalse(fields.path("tag").has("pattern"));
+    assertFalse(spec.at("/paths/~1notes/get").has("parameters"));
+    var request =
+        "{\"data\":{\"type\":\"notes\",\"id\":\"n1\",\"attributes\":{\"subject\":\"Hi\",\"tag\":\"X\",\"email\":\"a@b.net\",\"alias\":\"custom\"}}}";
+    exchange("POST", "/notes", request, 201);
+    var supplementary = request.replace("Hi", "😀");
+    checkPayload("/paths/~1notes/post/requestBody", mapper.readTree(supplementary), true);
+    exchange("POST", "/notes", supplementary, 201);
+    exchange("POST", "/notes", request.replace("Hi", "😀😀"), 400);
+    exchange("POST", "/notes", request.replace("Hi", "A\u0085"), 400);
+    exchange("POST", "/notes", request.replace("a@b.net", "invalid"), 400);
+    exchange("POST", "/notes", request.replace("custom", "INVALID"), 400);
+    exchange("GET", "/notes", null, 200);
+  }
+
+  @Test
+  void searchBindsAndValidatesTypedQueryParameters() throws Exception {
+    var inputs = new LinkedHashMap<String, JsonNode>();
+    for (var item : spec.at("/paths/~1search/get/parameters")) {
+      assertNull(inputs.put(item.path("name").asString(), item));
+    }
+    assertEquals(Set.of("filter[status]", "page[size]", "filter[tag]"), inputs.keySet());
+    var status = Objects.requireNonNull(inputs.get("filter[status]"));
+    assertEquals("[\"DRAFT\",\"PUBLISHED\"]", status.at("/schema/enum").toString());
+    assertTrue(status.path("required").asBoolean(), status::toString);
+    assertEquals("publication", status.at("/schema/format").asString());
+    var size = Objects.requireNonNull(inputs.get("page[size]"));
+    assertEquals("Page size", size.path("description").asString());
+    assertEquals(1, size.at("/schema/minimum").asInt());
+    assertEquals(20, size.at("/schema/maximum").asInt());
+    var tags = Objects.requireNonNull(inputs.get("filter[tag]"));
+    assertEquals("form", tags.path("style").asString());
+    assertTrue(tags.path("explode").asBoolean());
+    assertEquals("string", tags.at("/schema/items/type").asString());
+    assertEquals(3, tags.at("/schema/maxItems").asInt());
+    assertTrue(
+        tags.path("schema").findValues("pattern").stream()
+            .noneMatch(pattern -> pattern.asString().contains("\\S")));
+    var search =
+        "/search?filter%5Bstatus%5D=DRAFT&page%5Bsize%5D=3"
+            + "&filter%5Btag%5D=a&filter%5Btag%5D=b&filter%5Btag%5D=c";
+    var result = exchange("GET", search, null, 200);
+    assertEquals("DRAFT 3", result.at("/data/attributes/title").asString());
+    assertEquals("a|b|c", result.at("/data/attributes/body").asString());
+    exchange("GET", search.replace("tag%5D=c", "tag%5D=%C2%A0"), null, 200);
+    exchange("GET", "/search?page%5Bsize%5D=3", null, 400);
+    exchange("GET", search.replace("size%5D=3", "size%5D=21"), null, 400);
+    exchange("GET", search.replace("tag%5D=c", "tag%5D="), null, 400);
+    exchange("GET", search + "&filter%5Btag%5D=d", null, 400);
+  }
+
+  @Test
+  void lookupPreservesTheCustomQuerySchema() throws Exception {
+    var lookup = spec.at("/paths/~1lookup/get/parameters");
+    assertEquals(3, lookup.size());
+    assertEquals("sku", lookup.at("/0/schema/format").asString());
+    assertEquals("page[number]", lookup.at("/1/name").asString());
+    var hidden = spec.at("/paths/~1private-lookup/get");
+    assertEquals(1, hidden.path("parameters").size());
+    assertEquals("filter[visibility]", hidden.at("/parameters/0/name").asString());
+    assertEquals(
+        mapper.valueToTree(List.of("PUBLIC", "PRIVATE")), hidden.at("/parameters/0/schema/enum"));
+    assertEquals(hidden.at("/parameters/0"), lookup.path(2));
+    assertReference("JsonApi.ErrorDocument", hidden.at("/responses/400"));
+    for (var path : List.of("/lookup", "/private-lookup")) {
+      var response =
+          exchange(
+              "GET",
+              path + "?filter%5Bcode%5D=test&page%5Bnumber%5D=2&filter%5Bvisibility%5D=PUBLIC",
+              null,
+              200);
+      assertEquals("test 2 PUBLIC", response.at("/data/attributes/title").asString());
+    }
+  }
+
+  @Test
+  void bodylessDelete() throws Exception {
+    var dynamic = spec.at("/paths/~1notes~1{id}/delete/responses");
+    assertFalse(dynamic.has("200"));
+    assertTrue(dynamic.has("2XX"));
+    assertFalse(dynamic.path("2XX").has("content"));
+    assertFalse(dynamic.has("415"));
+    exchange("DELETE", "/notes/1", null, 204);
+    var fixed = spec.at("/paths/~1fixed/delete/responses");
+    assertFalse(fixed.has("200"));
+    assertTrue(fixed.has("204"));
+    assertFalse(fixed.path("204").has("content"));
+    exchange("DELETE", "/fixed", null, 204);
+    var explicit = spec.at("/paths/~1explicit/delete/responses");
+    assertEquals("Removed", explicit.at("/200/description").asString());
+    assertFalse(explicit.has("2XX"));
+  }
+
+  @Test
+  void boundaries() throws Exception {
+    var author =
+        """
+        {"type":"people","id":"11111111-1111-4111-8111-111111111111"}\
+        """;
+    for (String value : List.of("", "null", author)) {
+      var relationship = value.isEmpty() ? "" : "\"author\":{\"data\":" + value + "}";
+      var request = "{\"data\":{\"type\":\"articles\",\"relationships\":{" + relationship + "}}}";
+      boolean valid = value.equals(author);
+      checkPayload("/paths/~1manual/post/requestBody", mapper.readTree(request), valid);
+      exchange("POST", "/manual", request, valid ? 200 : 400);
+    }
+    assertEquals("Manual", spec.at("/paths/~1manual/post/requestBody/description").asString());
+    assertEquals(
+        "#/components/schemas/Article",
+        spec.at("/paths/~1links/get/responses/200/content/*~1*/schema/$ref").asString());
+    assertTrue(
+        payload("/paths/~1maybe/get/responses/200").path("type").toString().contains("null"));
+    assertTrue(exchange("GET", "/maybe", null, 200).path("data").isNull());
+    var nullableList = spec.at("/paths/~1maybe-list/get/responses/200/content");
+    assertTrue(nullableList.at("/*~1*/schema/$ref").isString(), nullableList::toString);
+    assertFalse(nullableList.has(JsonApi.MEDIA_TYPE));
+    var change = payload("/paths/~1authors~1{id}/patch/requestBody");
+    assertTrue(change.at("/properties/relationships/properties/author/not").isObject());
+    assertTrue(change.at("/properties/attributes/additionalProperties").isBoolean());
+  }
+}

@@ -16,5 +16,6 @@ dependencyResolutionManagement {
 rootProject.name = "jsonapi-java-spring"
 include("jsonapi-java-spring-webmvc")
 include("jsonapi-java-spring-boot-starter")
+include("jsonapi-java-springdoc")
 include("examples:jackson3-webmvc")
 include("examples:boot-webmvc")

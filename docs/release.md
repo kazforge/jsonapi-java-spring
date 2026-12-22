@@ -19,10 +19,10 @@ are recorded in [ADR 0006](adr/0006-independent-spring-release-lifecycle.md).
    publications, attests primary JAR provenance and SBOMs, and uploads the bundle for
    automatic Central publication.
 
-Publish `com.kazforge:jsonapi-java-spring-webmvc` and `com.kazforge:jsonapi-java-spring-boot-starter`
-in one bundle. Each gets sources, Javadocs, POM, Gradle metadata, a signed `cyclonedx.json`
-classifier and a primary JAR attested against its own SBOM. Each SBOM covers that
-artifact's production dependencies, not tests or examples. The adapter stays
+Publish `com.kazforge:jsonapi-java-spring-webmvc`, `com.kazforge:jsonapi-java-spring-boot-starter`
+and `com.kazforge:jsonapi-java-springdoc` in one bundle. Each gets sources, Javadocs, POM,
+Gradle metadata, a signed `cyclonedx.json` classifier and a primary JAR attested against its own
+SBOM. Each SBOM covers the artifact's production dependencies. The adapter stays
 Jackson-neutral and consumes the published Core API/query baseline in the catalog; Spring's
 version is independent.
 The first release requires Spring Framework 7.0.9 or later in the supported 7.0.x line,
@@ -30,8 +30,8 @@ both as the supported minimum and the declared WebMVC API dependency. See
 [compatibility](architecture.md#compatibility) for the minimum/current test policy.
 
 Before announcing availability, verify Central publication, signatures and GitHub
-attestations for both artifacts, then test two clean external consumers using only Central:
-a Boot app with the starter and a standalone MVC app with its chosen runtime.
+attestations for all three artifacts. Test a clean Boot app with the starter, with and
+without Springdoc, and a standalone MVC app with its chosen runtime using only Central.
 When the Core baseline changes, update the public guide's compatibility table, dependency
 examples, and versioned Core links in the same release PR. Release Please updates Spring versions,
 not Core versions or links.

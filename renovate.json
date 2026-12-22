@@ -44,11 +44,25 @@
       "allowedVersions": "/^4\\.\\d+\\.\\d+$/"
     },
     {
-      "description": "Regenerate verification metadata for the Boot current test leg, which the default Gradle graph does not resolve.",
+      "description": "Protect the Springdoc compatibility floor.",
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["org.springdoc:springdoc-openapi-starter-webmvc-api"],
+      "enabled": false
+    },
+    {
+      "description": "Allow stable Springdoc 3 updates for the current test target.",
+      "matchManagers": ["gradle"],
+      "matchPackageNames": ["org.springdoc:springdoc-openapi-starter-webmvc-api"],
+      "matchJsonata": ["sharedVariableName = 'springdoc.current'"],
+      "enabled": true,
+      "allowedVersions": "/^3\\.\\d+\\.\\d+$/"
+    },
+    {
+      "description": "Regenerate verification metadata for the Boot and Springdoc current test targets.",
       "matchManagers": ["gradle"],
       "postUpgradeTasks": {
         "commands": [
-          "./gradlew --refresh-dependencies --write-verification-metadata sha256 :examples:boot-webmvc:dependencies --configuration testRuntimeClasspath -PspringTestVersion=current"
+          "./gradlew --refresh-dependencies --write-verification-metadata sha256 :examples:boot-webmvc:dependencies --configuration testRuntimeClasspath :jsonapi-java-springdoc:dependencies --configuration testRuntimeClasspath -PspringTestVersion=current"
         ],
         "fileFilters": ["gradle/verification-metadata.xml"],
         "executionMode": "branch"
