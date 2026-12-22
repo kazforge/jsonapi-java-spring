@@ -1,0 +1,817 @@
+package com.kazforge.jsonapi.spring.springdoc;
+
+import com.fasterxml.jackson.annotation.*;
+import com.kazforge.jsonapi.annotation.*;
+import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.core.model.*;
+import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
+import com.kazforge.jsonapi.mapping.ResourceReference;
+import com.kazforge.jsonapi.patch.PatchPresence;
+import com.kazforge.jsonapi.query.JsonApiQuery;
+import com.kazforge.jsonapi.representation.*;
+import com.kazforge.jsonapi.spring.webmvc.*;
+import com.kazforge.jsonapi.spring.webmvc.document.*;
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
+import com.kazforge.jsonapi.spring.webmvc.request.*;
+import io.swagger.v3.core.util.ModelCopy;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.*;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.examples.Example;
+import io.swagger.v3.oas.models.media.MediaType;
+import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.StringSchema;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import java.util.*;
+import org.jspecify.annotations.Nullable;
+import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
+import org.springdoc.core.customizers.OperationCustomizer;
+import org.springdoc.core.models.GroupedOpenApi;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.method.HandlerMethod;
+import tools.jackson.databind.json.JsonMapper;
+
+@SpringBootConfiguration(proxyBeanMethods = false)
+@EnableAutoConfiguration
+@RestController
+class SpringdocTestApplication {
+  interface Create {}
+
+  interface Update {}
+
+  @JsonApiResource(type = "people")
+  interface People {}
+
+  @JsonApiResource(type = "contributors")
+  public record Person(
+      @JsonApiId UUID id,
+      @JsonApiAttribute String name,
+      @JsonApiRelationship ResourceReference<Book, String> book) {}
+
+  @JsonApiResource(type = "articles")
+  public record Article(
+      @JsonApiId String id,
+      @JsonApiAttribute @Schema(type = "string") String title,
+      @JsonApiAttribute @Nullable String body,
+      @JsonApiRelationship ResourceReference<Person, UUID> author,
+      @JsonApiRelationship List<ResourceReference<Person, UUID>> reviewers) {}
+
+  @JsonApiResource(type = "sections")
+  public record Section(
+      @JsonApiId String id,
+      @JsonApiRelationship @Schema(hidden = true) ResourceReference<Section, String> parent,
+      @JsonApiRelationship ResourceReference<Article, String> lead,
+      @JsonApiRelationship ResourceReference<Book, String> book) {}
+
+  @JsonApiResource(type = "articles")
+  public record NewArticle(
+      @JsonApiAttribute @NotBlank @Size(max = 200) String title,
+      @JsonApiAttribute @Min(1) @Max(7) @Nullable Integer rating,
+      @JsonApiAttribute
+          @Pattern(regexp = "[A-Z]+")
+          @Pattern(regexp = "\\A[A-Z]+\\z")
+          @Pattern(regexp = "\\S+")
+          @Pattern(regexp = "[^\\s]+")
+          @Pattern(regexp = "[A-Z]++")
+          @Pattern(regexp = "[A-Z]{1,}+")
+          @Nullable String code,
+      @JsonApiRelationship @NotNull(groups = Create.class)
+          ResourceReference.ById<Person, UUID> author) {}
+
+  @JsonApiResource(type = "articles")
+  public record Changes(
+      @JsonApiId String id,
+      @JsonProperty("title")
+          @JsonApiAttribute
+          @Schema(description = "Short title")
+          @NotBlank(groups = Create.class)
+          @Size(max = 200, groups = Update.class)
+          @Size(max = 5, groups = Create.class)
+          String headline,
+      @JsonApiAttribute @Schema(description = "Text or null to clear")
+          PatchPresence<@Size(max = 12, groups = Update.class) String> body,
+      @JsonApiAttribute @Schema(type = "string", pattern = "[A-Z]+", description = "Editorial code")
+          PatchPresence<String> code) {}
+
+  @JsonApiResource(type = "articles")
+  public static final class Formatted {
+    @JsonApiId public final String id;
+
+    @JsonApiAttribute
+    @JsonFormat(shape = JsonFormat.Shape.STRING)
+    @Schema(description = "Count as text", example = "9")
+    public final Integer count;
+
+    @JsonApiAttribute @NotBlank public final String name;
+
+    @JsonCreator
+    public Formatted(
+        @JsonProperty("id") String id,
+        @JsonProperty("count") Integer count,
+        @JsonProperty("name") String name) {
+      this.id = id;
+      this.count = count;
+      this.name = name;
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  public record Opaque(
+      @JsonApiId String id, @JsonApiRelationship @Nullable ResourceIdentifier editor) {}
+
+  @JsonApiResource(type = "books")
+  public static class Book {
+    private @Nullable String id;
+    private @Nullable String title;
+
+    @JsonApiId
+    public @Nullable String getId() {
+      return id;
+    }
+
+    public void setId(String id) {
+      this.id = id;
+    }
+
+    @JsonApiAttribute
+    @NotBlank(groups = Create.class)
+    @Size(max = 10, groups = Create.class)
+    @Pattern(regexp = "[A-Za-z]+", groups = Create.class)
+    public @Nullable String getTitle() {
+      return title;
+    }
+
+    public void setTitle(String title) {
+      this.title = title;
+    }
+  }
+
+  interface BookNames {
+    @JsonProperty("display-title")
+    String getTitle();
+  }
+
+  @JsonApiResource(type = "books")
+  public static final class BookEdit {
+    @JsonApiId public final String id;
+
+    @JsonApiAttribute
+    @Size(max = 4, groups = Update.class)
+    public final String title;
+
+    @JsonApiAttribute public final PatchPresence<@NotNull(groups = Update.class) String> summary;
+
+    @JsonCreator
+    public BookEdit(
+        @JsonProperty("id") String id,
+        @JsonProperty("title") String title,
+        @JsonProperty("summary") PatchPresence<String> summary) {
+      this.id = id;
+      this.title = title;
+      this.summary = summary;
+    }
+  }
+
+  enum State {
+    DRAFT,
+    PUBLISHED
+  }
+
+  public record Filter(JsonApiQuery requested) {}
+
+  public record Search(
+      @BindParam("filter[status]") @NotNull State status,
+      @BindParam("page[size]") @Min(1) @Max(20) Integer size,
+      @BindParam("filter[tag]") @Size(max = 3) @Size(max = 5)
+          List<@NotBlank @Pattern(regexp = "\\S+") String> tags,
+      JsonApiQuery requested) {}
+
+  @Schema(name = "JsonApi.ErrorDocument", enumAsRef = true)
+  enum Visibility {
+    PUBLIC,
+    PRIVATE
+  }
+
+  public static final class Lookup {
+    final String result;
+
+    public Lookup(
+        @BindParam("filter[code]") String code,
+        @BindParam("page[number]") Integer page,
+        @BindParam("filter[visibility]") Visibility visibility) {
+      this.result = code + " " + page + " " + visibility;
+    }
+  }
+
+  @JsonApiResource(type = "notes")
+  public record Note(
+      @JsonApiId String id,
+      @JsonApiAttribute @NotEmpty @Size(min = 2, max = 2) @Pattern(regexp = ".+") String subject,
+      @JsonApiAttribute @NotNull @Email String email,
+      @JsonApiAttribute @Nullable State state,
+      @JsonApiAttribute @Pattern(regexp = "x", flags = Pattern.Flag.CASE_INSENSITIVE) String tag,
+      @JsonApiAttribute
+          @Pattern(regexp = "\\A[a-z]+\\z")
+          @Schema(
+              description = "App policy",
+              pattern = "^[a-z]+$",
+              maxLength = 15,
+              example = "custom")
+          String alias) {}
+
+  @JsonApiResource(type = "articles")
+  public record ChangeAuthor(
+      @JsonApiId String id,
+      @JsonApiRelationship PatchPresence<ResourceReference.ById<Person, UUID>> author) {}
+
+  @JsonApiResource(type = "articles")
+  public record Assignment(
+      @JsonApiRelationship @NotNull @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+          ResourceReference.ById<Person, UUID> author,
+      @JsonApiRelationship @Schema(requiredMode = Schema.RequiredMode.REQUIRED)
+          ResourceReference.ById<Person, UUID> editor) {}
+
+  @JsonApiResource(type = "documents")
+  @SuppressWarnings("deprecation")
+  public record Document(
+      @JsonApiId String id,
+      @JsonApiAttribute @Schema(hidden = true) @NotNull String hidden,
+      @JsonApiRelationship @Schema(hidden = true) @NotNull
+          ResourceReference.ById<Person, UUID> owner,
+      @JsonApiAttribute
+          @Pattern(regexp = ".+")
+          @Schema(
+              type = "string",
+              pattern = "^[A-Z]+$",
+              requiredMode = Schema.RequiredMode.REQUIRED)
+          String requiredMode,
+      @JsonApiAttribute @Schema(requiredMode = Schema.RequiredMode.NOT_REQUIRED) @NotNull
+          String notRequired,
+      @JsonApiAttribute @Schema(required = true, requiredMode = Schema.RequiredMode.NOT_REQUIRED)
+          String conflicting,
+      @JsonApiAttribute @Schema(required = true) String legacy,
+      @JsonApiAttribute @Schema(requiredMode = Schema.RequiredMode.AUTO) @NotBlank
+          String autoRequired) {}
+
+  static Article article(String title, @Nullable String body) {
+    return new Article(
+        "42",
+        title,
+        body,
+        ResourceReference.ofId(UUID.fromString("11111111-1111-4111-8111-111111111111")),
+        List.of());
+  }
+
+  static Book newBook(String id, String title) {
+    var book = new Book();
+    book.setId(id);
+    book.setTitle(title);
+    return book;
+  }
+
+  @Bean
+  JsonApi runtime(JsonMapper mapper) {
+    var configured =
+        mapper
+            .rebuild()
+            .addMixIn(Person.class, People.class)
+            .addMixIn(Book.class, BookNames.class)
+            .build();
+    return JsonApiJackson3.builder(configured).representationPolicy(policy()).build();
+  }
+
+  @Bean
+  GroupedOpenApi publishing() {
+    return GroupedOpenApi.builder()
+        .group("publishing")
+        .pathsToMatch("/articles", "/articles/**", "/ordinary")
+        .build();
+  }
+
+  @Bean
+  GroupedOpenApi reservedErrorComponent() {
+    return GroupedOpenApi.builder()
+        .group("reserved")
+        .pathsToMatch("/component-collision")
+        .addOperationCustomizer(new ReservedErrorSchema())
+        .build();
+  }
+
+  private static RepresentationPolicy policy() {
+    return RepresentationPolicy.defaults()
+        .withIncludePolicy(
+            IncludePolicy.allowing(
+                Set.of(
+                    RelationshipAllowance.of("articles", "author"),
+                    RelationshipAllowance.of("people", "book"),
+                    RelationshipAllowance.of("sections", "parent"),
+                    RelationshipAllowance.of("sections", "lead"))))
+        .withMaxIncludeDepth(2)
+        .withMaxIncludedResources(2);
+  }
+
+  @Bean
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  OperationCustomizer appExample() {
+    return (op, handler) -> {
+      var responses = op.getResponses();
+      var ok = responses.get("200");
+      switch (handler.getMethod().getName()) {
+        case "manual" -> {
+          for (var content :
+              List.of(op.getRequestBody().getContent(), Objects.requireNonNull(ok).getContent())) {
+            content.addMediaType(
+                "application/json",
+                new MediaType()
+                    .addExamples("extra", new Example().value("extra"))
+                    .addExamples("shared", new Example().value("json")));
+            content.addMediaType(
+                JsonApi.MEDIA_TYPE,
+                new MediaType().addExamples("shared", new Example().value("vendor")));
+          }
+        }
+        case "localError" -> {
+          responses.put(
+              "400", ModelCopy.deepCopy(responses.get("400")).description("Invalid input"));
+        }
+        case "ownedError" -> {
+          responses.put("400", response("Application error", "*/*", "JsonApiErrorResponse"));
+        }
+        case "customStatus" -> {
+          Objects.requireNonNull(ok).setDescription("Article found");
+        }
+        case "customSuccessSchema" -> {
+          Objects.requireNonNull(ok).setDescription("Application-owned article schema");
+          ok.getContent().addMediaType("application/json", reference("Article"));
+        }
+        case "customRange" -> {
+          responses.addApiResponse(
+              "2XX",
+              new io.swagger.v3.oas.models.responses.ApiResponse().description("Other successes"));
+        }
+        case "earlier" -> {
+          var content = Objects.requireNonNull(ok).getContent();
+          Objects.requireNonNull(content.get("*/*"))
+              .addExamples("owned", new Example().value(Map.of("app", true)));
+        }
+        case "customized", "customizedError" -> {
+          responses.put(
+              "422", response("Customized invalid", JsonApi.MEDIA_TYPE, "JsonApiErrorResponse"));
+          responses.put("400", response("Bad Request", "*/*", "JsonApiErrorResponse"));
+        }
+        default -> {
+          // Keep Springdoc's inferred response.
+        }
+      }
+      return op;
+    };
+  }
+
+  private static MediaType reference(String name) {
+    return new MediaType()
+        .schema(new io.swagger.v3.oas.models.media.Schema<>().$ref("#/components/schemas/" + name));
+  }
+
+  private static io.swagger.v3.oas.models.responses.ApiResponse response(
+      String description, String media, String name) {
+    return new io.swagger.v3.oas.models.responses.ApiResponse()
+        .description(description)
+        .content(new io.swagger.v3.oas.models.media.Content().addMediaType(media, reference(name)));
+  }
+
+  @GetMapping("/ordinary")
+  Article ordinary() {
+    return article("News", "Draft");
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class LocalErrors {
+    @GetMapping("/local-error")
+    Article localError() {
+      throw new IllegalStateException();
+    }
+
+    @GetMapping("/owned-error")
+    Article ownedError() {
+      return localError();
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @SuppressWarnings("unused") // Invoked by Spring MVC for the failing request.
+    JsonApiErrorResponse badRequest() {
+      return JsonApiErrorResponse.of(ErrorObject.ofTitle("Invalid article"));
+    }
+  }
+
+  @Order(Ordered.HIGHEST_PRECEDENCE)
+  static final class ReservedErrorSchema implements GlobalOperationComponentsCustomizer {
+
+    @Override
+    public io.swagger.v3.oas.models.Operation customize(
+        io.swagger.v3.oas.models.Operation operation, HandlerMethod handler) {
+      return operation;
+    }
+
+    @Override
+    public io.swagger.v3.oas.models.Operation customize(
+        io.swagger.v3.oas.models.Operation operation,
+        Components components,
+        HandlerMethod handler) {
+      components.addSchemas(
+          "Article", new ObjectSchema().addProperty("title", new StringSchema().maxLength(1)));
+      components.addSchemas(
+          "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
+      // Keep both unrelated schemas reachable when Springdoc prunes unused components.
+      operation
+          .getResponses()
+          .put("418", response("Reserved", "application/json", "JsonApi.ErrorDocument"));
+      operation.getResponses().put("422", response("Other", "application/json", "Article"));
+      return operation;
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint
+  static class Controller {
+    @PostMapping("/articles")
+    @ResponseStatus(HttpStatus.CREATED)
+    @JsonApiEndpoint(allowClientGeneratedIds = false)
+    Article create(@Valid @RequestBody NewArticle input) {
+      return article(input.title(), null);
+    }
+
+    @PatchMapping("/articles/{id}")
+    @JsonApiPatchTarget("articles")
+    @Operation(
+        description = "Edit an article",
+        requestBody =
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                content =
+                    @Content(
+                        mediaType = JsonApi.MEDIA_TYPE,
+                        examples =
+                            @ExampleObject(
+                                name = "edit",
+                                value = "{\"data\":{\"type\":\"articles\",\"id\":\"42\"}}"))))
+    @ApiResponse(responseCode = "409", description = "Identity conflict")
+    Article patch(@Validated(Update.class) @RequestBody Changes changes) {
+      return article(
+          changes.headline() == null ? "News" : changes.headline(),
+          changes.body() instanceof PatchPresence.Present<String>(var body) ? body : "Draft");
+    }
+
+    @GetMapping("/articles")
+    JsonApiResponse<List<Article>> list() {
+      return JsonApiResponse.of(List.of(article("News", "Draft")))
+          .withMeta(Meta.of(Map.of("total", 1)))
+          .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink("/articles"))));
+    }
+
+    @GetMapping("/sections")
+    Section section() {
+      var author =
+          new Person(
+              UUID.fromString("11111111-1111-4111-8111-111111111111"),
+              "Ada",
+              ResourceReference.ofResource(newBook("7", "Book")));
+      var lead = new Article("42", "News", null, ResourceReference.ofResource(author), List.of());
+      return new Section(
+          "2",
+          ResourceReference.ofId("1"),
+          ResourceReference.ofResource(lead),
+          ResourceReference.ofId("7"));
+    }
+
+    @GetMapping("/books")
+    Book book() {
+      return newBook("1", "News");
+    }
+
+    @PostMapping("/books")
+    Book createBook(@Validated(Create.class) @RequestBody Book book) {
+      book.setId("1");
+      return book;
+    }
+
+    @PatchMapping("/books/{id}")
+    @JsonApiPatchTarget("books")
+    Book edit(@Validated(Update.class) @RequestBody BookEdit edit) {
+      var book = book();
+      if (edit.title != null) {
+        book.setTitle(edit.title);
+      }
+      return book;
+    }
+
+    @PatchMapping("/titles/{id}")
+    @JsonApiPatchTarget("books")
+    Book title(@Validated(Update.class) @RequestBody Book book) {
+      return book;
+    }
+
+    @GetMapping("/denied")
+    @ResponseStatus(HttpStatus.FORBIDDEN)
+    JsonApiErrorResponse denied() {
+      return JsonApiErrorResponse.of(ErrorObject.builder().code("PRIVATE").title("Private").build())
+          .withMeta(Meta.of(Map.of("retry", false)));
+    }
+
+    @GetMapping("/format")
+    Formatted formatted() {
+      return new Formatted("1", 9, "News");
+    }
+
+    @PostMapping("/format")
+    Formatted formatted(@Valid @RequestBody Formatted input) {
+      return input;
+    }
+
+    @PostMapping("/unsupported")
+    @ApiResponse(responseCode = "200", description = "Opaque result")
+    @ApiResponse(responseCode = "400", description = "Invalid article")
+    Opaque unsupported(@RequestBody NewArticle input) {
+      return new Opaque("1", null);
+    }
+
+    @PostMapping("/notes")
+    @Operation(summary = "Create a note")
+    ResponseEntity<Note> note(@Valid @RequestBody Note note, JsonApiRequestContext context) {
+      return ResponseEntity.status(201).body(note);
+    }
+
+    @GetMapping("/notes")
+    List<Note> notes(@JsonApiQueryParams Filter filter) {
+      return List.of();
+    }
+
+    @GetMapping("/search")
+    @Parameter(
+        name = "filter[status]",
+        in = ParameterIn.QUERY,
+        schema = @Schema(implementation = State.class, format = "publication"))
+    @Parameter(name = "page[size]", in = ParameterIn.QUERY, description = "Page size")
+    Article search(@Valid @JsonApiQueryParams Search query) {
+      return article(query.status() + " " + query.size(), String.join("|", query.tags()));
+    }
+
+    @GetMapping("/lookup")
+    @Parameter(
+        name = "filter[code]",
+        in = ParameterIn.QUERY,
+        schema = @Schema(type = "string", format = "sku"))
+    Article lookup(@JsonApiQueryParams Lookup query) {
+      return article(query.result, null);
+    }
+
+    @GetMapping("/private-lookup")
+    @Parameter(name = "filter[code]", in = ParameterIn.QUERY, hidden = true)
+    @Operation(parameters = @Parameter(name = "page[number]", hidden = true))
+    Article privateLookup(@JsonApiQueryParams Lookup query) {
+      return lookup(query);
+    }
+
+    @PostMapping("/assignments")
+    Article assign(@Valid @RequestBody Assignment input) {
+      return article("Assigned", null);
+    }
+
+    @GetMapping("/maybe")
+    JsonApiNullableResponse<Article> maybe() {
+      return JsonApiNullableResponse.of(null);
+    }
+
+    @PatchMapping("/authors/{id}")
+    @JsonApiPatchTarget("articles")
+    Article author(@RequestBody ChangeAuthor change) {
+      return article("News", "Draft");
+    }
+
+    @PostMapping("/manual")
+    Article manual(
+        @io.swagger.v3.oas.annotations.parameters.RequestBody(description = "Manual")
+            @Validated(Create.class)
+            @RequestBody
+            NewArticle request) {
+      return article(request.title(), "Draft");
+    }
+
+    @GetMapping("/links")
+    @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+    Article links() {
+      return article("News", "Draft");
+    }
+
+    @DeleteMapping("/notes/{id}")
+    ResponseEntity<Void> delete(@PathVariable("id") String id) {
+      return ResponseEntity.noContent().build();
+    }
+
+    @DeleteMapping("/fixed")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void fixed() {
+      // No response body.
+    }
+
+    @DeleteMapping("/explicit")
+    @ApiResponse(responseCode = "200", description = "Removed")
+    ResponseEntity<Void> explicit() {
+      return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/earlier")
+    @ApiResponse(responseCode = "200", description = "Current article")
+    @ApiResponse(
+        responseCode = "422",
+        description = "Invalid",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(implementation = JsonApiErrorResponse.class)))
+    ResponseEntity<Article> earlier() {
+      return ResponseEntity.ok(article("News", "Draft"));
+    }
+
+    @GetMapping("/custom")
+    @ApiResponse(
+        responseCode = "200",
+        description = "App",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(type = "object", description = "Custom body"),
+                examples = @ExampleObject(name = "mine", value = "{\"data\":null}")))
+    Article custom() {
+      return article("News", "Draft");
+    }
+
+    @GetMapping("/customized")
+    ResponseEntity<Article> customized() {
+      return ResponseEntity.ok(article("News", "Draft"));
+    }
+
+    @GetMapping("/custom-success-schema")
+    Article customSuccessSchema() {
+      return article("News", "Draft");
+    }
+
+    @GetMapping("/component-collision")
+    Article componentCollision(@JsonApiQueryParams Lookup query) {
+      return lookup(query);
+    }
+
+    @GetMapping("/described-error")
+    @ApiResponse(responseCode = "400", description = "Invalid article")
+    Article describedError() {
+      throw new IllegalArgumentException();
+    }
+
+    @GetMapping("/customized-error")
+    @ResponseStatus(HttpStatus.UNPROCESSABLE_CONTENT)
+    JsonApiErrorResponse customizedError() {
+      return JsonApiErrorResponse.of(ErrorObject.ofTitle("Invalid"));
+    }
+
+    @GetMapping("/custom-status")
+    ResponseEntity<Article> customStatus() {
+      return ResponseEntity.ok(article("News", "Draft"));
+    }
+
+    @GetMapping("/custom-range")
+    ResponseEntity<Article> customRange() {
+      return ResponseEntity.ok(article("News", "Draft"));
+    }
+
+    @PostMapping("/mixed")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        content = {
+          @Content(
+              mediaType = "application/xml",
+              schema = @Schema(implementation = NewArticle.class)),
+          @Content(schema = @Schema(implementation = NewArticle.class)),
+          @Content(
+              mediaType = JsonApi.MEDIA_TYPE,
+              examples = @ExampleObject(name = "input", value = "{}"))
+        })
+    @ApiResponse(
+        responseCode = "200",
+        content = {
+          @Content(
+              mediaType = "application/json",
+              schema = @Schema(implementation = Article.class)),
+          @Content(
+              mediaType = JsonApi.MEDIA_TYPE,
+              examples = @ExampleObject(name = "output", value = "{}"))
+        })
+    Article mixed(@RequestBody NewArticle input) {
+      return article(input.title(), "Draft");
+    }
+
+    @PostMapping("/explicit")
+    @ApiResponse(
+        responseCode = "200",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(implementation = Article.class)))
+    Article explicitRequest(
+        @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                content =
+                    @Content(
+                        mediaType = JsonApi.MEDIA_TYPE,
+                        schema = @Schema(implementation = NewArticle.class)))
+            @RequestBody
+            NewArticle input) {
+      return article(input.title(), "Draft");
+    }
+
+    @PostMapping("/body-schema")
+    Article bodySchema(@Schema(implementation = NewArticle.class) @RequestBody NewArticle input) {
+      return article(input.title(), "Draft");
+    }
+
+    @PostMapping("/operation")
+    @Operation(
+        responses = {
+          @ApiResponse(
+              responseCode = "200",
+              content =
+                  @Content(
+                      mediaType = JsonApi.MEDIA_TYPE,
+                      schema = @Schema(implementation = Article.class))),
+          @ApiResponse(
+              responseCode = "422",
+              content =
+                  @Content(
+                      mediaType = JsonApi.MEDIA_TYPE,
+                      schema = @Schema(implementation = JsonApiErrorResponse.class)))
+        },
+        requestBody =
+            @io.swagger.v3.oas.annotations.parameters.RequestBody(
+                content =
+                    @Content(
+                        mediaType = JsonApi.MEDIA_TYPE,
+                        schema = @Schema(implementation = NewArticle.class))))
+    Article operationRequest(@Valid @RequestBody NewArticle input) {
+      return article(input.title(), "Draft");
+    }
+
+    @PostMapping("/documents")
+    @ResponseStatus(HttpStatus.CREATED)
+    Document createDocument(@Valid @RequestBody Document input) {
+      return input;
+    }
+  }
+
+  @RestController
+  @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
+  static class Relationships {
+    @GetMapping("/unavailable")
+    ResponseEntity<JsonApiErrorResponse> unavailable() {
+      return ResponseEntity.status(503)
+          .body(JsonApiErrorResponse.of(ErrorObject.ofTitle("Unavailable")));
+    }
+
+    @GetMapping("/author")
+    ResourceIdentifier author() {
+      return ResourceIdentifier.of("people", "1");
+    }
+
+    @PatchMapping("/author")
+    JsonApiToOneRelationship replace(@RequestBody JsonApiToOneRelationship author) {
+      return author;
+    }
+
+    @GetMapping("/editors")
+    List<ResourceIdentifier> editors() {
+      return List.of();
+    }
+
+    @RequestMapping(
+        path = "/editors",
+        method = {RequestMethod.PATCH, RequestMethod.POST, RequestMethod.DELETE})
+    ResponseEntity<List<ResourceIdentifier>> edit(@RequestBody List<ResourceIdentifier> editors) {
+      return ResponseEntity.ok(editors);
+    }
+
+    @PostMapping("/followers")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void follow(@RequestBody List<ResourceIdentifier> followers) {
+      // This fixture verifies linkage binding with a 204 response and no response body.
+    }
+  }
+}

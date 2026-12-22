@@ -11,6 +11,7 @@ owns route identity, authorization, query execution, persistence, and domain val
 | --- | --- |
 | [WebMVC adapter](../jsonapi-java-spring-webmvc) | Interceptors, argument resolvers, message converters, and exception handling for marked MVC endpoints. |
 | [Boot starter](../jsonapi-java-spring-boot-starter) | Wires the adapter into Boot-managed servlet MVC with Boot's Jackson 3 mapper and validation provider. Application-supplied runtime and converter beans take precedence. |
+| [Springdoc](../jsonapi-java-springdoc) | Adds OpenAPI 3.1 schemas for JSON:API endpoints when included alongside the starter. |
 | [Boot example](../examples/boot-webmvc) | Exercises the starter through embedded HTTP tests. |
 | [Standalone example](../examples/jackson3-webmvc) | Exercises explicit MVC wiring against Core's released Jackson 3 runtime. |
 
@@ -115,13 +116,13 @@ The adapter leaves committed output alone and never retries transport I/O.
 ## Compatibility
 
 The adapter compiles against its published minimum of Spring Framework 7.0.9 on the 7.0.x
-line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 1.1.0. The starter
-supports Boot 4.1.x from 4.1.2 and uses Boot's managed Jackson version. The two modules
-publish together, independently of Core. Both examples remain unpublished.
+line, with Java 21, Servlet 6.1, Jakarta Validation 3.1, and Core 1.2.0. The starter
+supports Boot 4.1.x from 4.1.2 and uses Boot's managed Jackson version. The adapter, starter
+and opt-in Springdoc module publish together, independently of Core. Both examples remain unpublished.
 [Framework policy](adr/0003-spring-framework-compatibility-policy.md) · [Release lifecycle](adr/0006-independent-spring-release-lifecycle.md)
 
 CI runs the full build at the supported minimum. The forward-compatibility job tests the
-adapter and Boot example against the current targets in the version catalog. The standalone
-example always uses the current Spring target. Updating test targets does not change the
-published support floor or supported lines.
+adapter, Boot example and Springdoc integration against the current targets in the version catalog.
+The standalone example always uses the current Spring target. Updating test targets does
+not change the published support floor or supported lines.
 [Version catalog](../gradle/libs.versions.toml) · [CI matrix](../.github/workflows/build.yml)
