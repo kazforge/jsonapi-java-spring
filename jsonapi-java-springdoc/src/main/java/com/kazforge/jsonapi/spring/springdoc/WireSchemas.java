@@ -158,6 +158,9 @@ final class WireSchemas {
       type = type.getGeneric(0);
     }
     boolean many = type.as(Iterable.class) != ResolvableType.NONE;
+    if (nullable && (many || type.isArray())) {
+      throw new UnsupportedOperationException("Nullable responses require a single resource");
+    }
     if (many) {
       type = type.as(Iterable.class).getGeneric(0);
     }
@@ -273,13 +276,19 @@ final class WireSchemas {
       List<Linkage> links, Scalars properties, boolean patch) {
     var relationships = typedSchema(OBJECT_TYPE);
     for (var relationship : links) {
-      boolean nonNull = properties.nonNullLink(relationship, patch);
+      var constraints = properties.linkageConstraints(relationship, patch);
+      boolean nonNull = Scalars.isNonNull(constraints);
       if (!patch && properties.required(relationship.name(), nonNull)) {
         relationships.addRequiredItem(relationship.name());
       }
       var id = identifier(literal(relationship.targetType()), !relationship.toMany() && !nonNull);
       id.setAdditionalProperties(false);
-      var rel = dataObject(relationship.toMany() ? array(id) : id);
+      var data = id;
+      if (relationship.toMany()) {
+        data = array(id);
+        properties.applyLinkageBounds(data, constraints, relationship.name());
+      }
+      var rel = dataObject(data);
       if (patch) {
         rel.setNot(new Schema<>().required(List.of("meta")));
       }

@@ -503,6 +503,27 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void patchReviewerCountsMatchMvcValidation() throws Exception {
+    var path = "/paths/~1authors~1{id}/patch/requestBody";
+    var linkage =
+        payload(path).at("/properties/relationships/properties/reviewers/properties/data");
+    var person = "{\"type\":\"people\",\"id\":\"00000000-0000-0000-0000-%012d\"}";
+    var reviewers = List.of(person.formatted(1), person.formatted(2), person.formatted(3));
+    for (int count = 0; count <= reviewers.size(); count++) {
+      var request =
+          """
+          {"data":{"type":"articles","id":"42","relationships":{"reviewers":{"data":[%s]}}}}
+          """
+              .formatted(String.join(",", reviewers.subList(0, count)));
+      boolean valid = count == 1 || count == 2;
+      exchange("PATCH", "/authors/42", request, valid ? 200 : 400);
+      checkPayload(path, mapper.readTree(request), valid);
+    }
+    assertEquals(1, linkage.path("minItems").asInt());
+    assertEquals(2, linkage.path("maxItems").asInt());
+  }
+
+  @Test
   void mixedMediaOverridesAreIndependent() {
     for (String message : List.of("requestBody", "responses/200")) {
       var media = jsonApi(spec.at("/paths/~1manual/post/" + message));
@@ -715,6 +736,9 @@ class SpringdocHttpTest {
     assertTrue(
         payload("/paths/~1maybe/get/responses/200").path("type").toString().contains("null"));
     assertTrue(exchange("GET", "/maybe", null, 200).path("data").isNull());
+    var nullableList = spec.at("/paths/~1maybe-list/get/responses/200/content");
+    assertTrue(nullableList.at("/*~1*/schema/$ref").isString(), nullableList::toString);
+    assertFalse(nullableList.has(JsonApi.MEDIA_TYPE));
     var change = payload("/paths/~1authors~1{id}/patch/requestBody");
     assertTrue(change.at("/properties/relationships/properties/author/not").isObject());
     assertTrue(change.at("/properties/attributes/additionalProperties").isBoolean());

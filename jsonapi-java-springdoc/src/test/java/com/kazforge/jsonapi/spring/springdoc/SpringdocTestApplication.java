@@ -235,7 +235,12 @@ class SpringdocTestApplication {
   @JsonApiResource(type = "articles")
   public record ChangeAuthor(
       @JsonApiId String id,
-      @JsonApiRelationship PatchPresence<ResourceReference.ById<Person, UUID>> author) {}
+      @JsonApiRelationship PatchPresence<ResourceReference.ById<Person, UUID>> author,
+      @JsonApiRelationship
+          PatchPresence<
+                  @NotEmpty @Size(max = 2) @Size(min = 4, groups = Create.class) List<
+                      ResourceReference.ById<Person, UUID>>>
+              reviewers) {}
 
   @JsonApiResource(type = "articles")
   public record Assignment(
@@ -595,9 +600,14 @@ class SpringdocTestApplication {
       return JsonApiNullableResponse.of(null);
     }
 
+    @GetMapping("/maybe-list")
+    JsonApiNullableResponse<List<Article>> unsupportedNullableList() {
+      return JsonApiNullableResponse.of(null);
+    }
+
     @PatchMapping("/authors/{id}")
     @JsonApiPatchTarget("articles")
-    Article author(@RequestBody ChangeAuthor change) {
+    Article author(@Valid @RequestBody ChangeAuthor change) {
       return article("News", "Draft");
     }
 

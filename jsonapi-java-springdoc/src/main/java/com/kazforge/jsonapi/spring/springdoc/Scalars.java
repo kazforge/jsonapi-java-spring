@@ -92,15 +92,22 @@ final class Scalars {
     return override == null || !override.hidden();
   }
 
-  boolean nonNullLink(Linkage link, boolean patch) {
+  List<Annotation> linkageConstraints(Linkage link, boolean patch) {
     // Core supplies the Jackson wire name for bare references, not a Java property name.
     for (var property : properties.values()) {
       if (link.name().equals(property.getName())) {
-        return isNonNull(
-            active(bean.getConstraintsForProperty(property.getInternalName()), patch, groups));
+        return active(bean.getConstraintsForProperty(property.getInternalName()), patch, groups);
       }
     }
-    return false;
+    return List.of();
+  }
+
+  void applyLinkageBounds(Schema<?> array, List<Annotation> constraints, String name) {
+    for (var constraint : constraints) {
+      if (constraint instanceof Size || constraint instanceof NotEmpty) {
+        apply(array, constraint, name, notes);
+      }
+    }
   }
 
   static void query(
@@ -246,7 +253,7 @@ final class Scalars {
     };
   }
 
-  private static boolean isNonNull(List<Annotation> constraints) {
+  static boolean isNonNull(List<Annotation> constraints) {
     return constraints.stream()
         .anyMatch(constraint ->
             constraint instanceof NotBlank
