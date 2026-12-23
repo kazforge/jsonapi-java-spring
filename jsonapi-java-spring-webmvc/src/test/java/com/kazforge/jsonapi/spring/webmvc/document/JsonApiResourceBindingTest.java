@@ -378,7 +378,8 @@ class JsonApiResourceBindingTest {
     for (MappingDiagnostic diagnostic :
         List.of(
             MappingDiagnostic.DENIED_RELATIONSHIP_INCLUDE,
-            MappingDiagnostic.INVALID_INCLUDE_PATH)) {
+            MappingDiagnostic.INVALID_INCLUDE_PATH,
+            MappingDiagnostic.INCLUDE_DEPTH_EXCEEDED)) {
       runtime.writeDiagnostic = diagnostic;
       mvc.perform(get("/one").queryParam("include", "author")).andExpect(status().isBadRequest());
       var error = Objects.requireNonNull(runtime.error.errors()).getFirst();

@@ -388,7 +388,8 @@ public final class JsonApiResourceHttpMessageConverter
         && !context.representationSelection().includePaths().isEmpty()
         && failure instanceof JsonApiMappingException mapping
         && (mapping.diagnostic() == MappingDiagnostic.DENIED_RELATIONSHIP_INCLUDE
-            || mapping.diagnostic() == MappingDiagnostic.INVALID_INCLUDE_PATH);
+            || mapping.diagnostic() == MappingDiagnostic.INVALID_INCLUDE_PATH
+            || mapping.diagnostic() == MappingDiagnostic.INCLUDE_DEPTH_EXCEEDED);
   }
 
   private static Type nullableResourceType(@Nullable Type type) {
