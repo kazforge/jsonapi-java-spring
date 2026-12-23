@@ -22,7 +22,7 @@ boot-default = "4.1.4"
 boot-current = "4.2.1"
 # Springdoc 3.2.1 is the first release with Swagger Core 3 and Jackson 3.
 springdoc-minimum = "3.2.1"
-springdoc-current = "3.3.0"
+springdoc-current = "3.3.1"
 
 [libraries]
 spotless-plugin = { module = "com.diffplug.spotless:com.diffplug.spotless.gradle.plugin", version.ref = "spotless" }
