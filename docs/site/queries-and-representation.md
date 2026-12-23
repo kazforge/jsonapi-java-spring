@@ -210,8 +210,8 @@ produces `"included": []`. See JSON:API 1.1 on
 
 ## Read-time vs. write-time `include` errors {#read-time-vs-write-time-include-errors}
 
-On a resource `GET` or `HEAD`, an unknown or denied include path produces HTTP 400 with
-`DISALLOWED_INCLUDE_PATH` and `source.parameter` set to `include`.
+On a resource `GET` or `HEAD`, an unknown, denied, or over-depth include path produces HTTP 400
+with `DISALLOWED_INCLUDE_PATH` and `source.parameter` set to `include`.
 
 On a typed resource `POST` or `PATCH`, Spring checks the selection against the declared response
 resource type before binding arguments or calling the handler. An unknown path gives

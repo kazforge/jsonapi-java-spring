@@ -125,6 +125,10 @@ class SpringdocHttpTest {
       return mapper.nullNode();
     }
     assertTrue(response.headers().firstValue("content-type").orElseThrow().startsWith(media));
+    if ("HEAD".equals(method)) {
+      assertTrue(response.body().isEmpty());
+      return mapper.missingNode();
+    }
     return mapper.readTree(response.body());
   }
 
@@ -312,6 +316,20 @@ class SpringdocHttpTest {
     assertEquals(List.of("articles", "people"), includedTypes("sections"));
     assertEquals(List.of("books", "people"), includedTypes("articles"));
     exchange("GET", "/sections?include=book", null, 400);
+  }
+
+  @Test
+  void includeDepthIsAReadTimeQueryErrorForGetAndHead() throws Exception {
+    for (String method : List.of("GET", "HEAD")) {
+      var atLimit = exchange(method, "/sections?include=lead.author", null, 200);
+      var overDepth = exchange(method, "/sections?include=parent.lead.author", null, 400);
+      if ("GET".equals(method)) {
+        assertEquals(2, atLimit.path("included").size());
+        var error = overDepth.at("/errors/0");
+        assertEquals("DISALLOWED_INCLUDE_PATH", error.path("code").asString());
+        assertEquals("include", error.at("/source/parameter").asString());
+      }
+    }
   }
 
   private List<String> includedTypes(String resource) {
