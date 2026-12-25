@@ -52,6 +52,16 @@ class SpringdocTestApplication {
 
   interface Update {}
 
+  static class Editorial {
+    @JsonApiResource(type = "editorial-cards")
+    public record Card(@JsonApiId String id, @JsonApiAttribute String headline) {}
+  }
+
+  static class Directory {
+    @JsonApiResource(type = "directory-cards")
+    public record Card(@JsonApiId String id, @JsonApiAttribute String phone) {}
+  }
+
   @JsonApiResource(type = "people")
   interface People {}
 
@@ -68,6 +78,35 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Nullable String body,
       @JsonApiRelationship ResourceReference<Person, UUID> author,
       @JsonApiRelationship List<ResourceReference<Person, UUID>> reviewers) {}
+
+  public record Contact(@NotNull(groups = Create.class) String phone) {}
+
+  @JsonApiResource(type = "contacts")
+  public record ContactDetails(@JsonApiId String id, @JsonApiAttribute @Valid Contact contact) {}
+
+  public record Region(String code) {}
+
+  public static class Address {
+    public Region region = new Region("DE");
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable String instructions;
+
+    @JsonProperty("post-code")
+    @Min(1)
+    public int postalCode;
+  }
+
+  @JsonApiResource(type = "deliveries")
+  public record Delivery(
+      @JsonApiId String id,
+      @JsonApiAttribute @Valid Address destination,
+      @JsonApiAttribute List<Address> stops,
+      @JsonApiAttribute @Size(max = 2) Map<String, Address> alternatives) {}
+
+  @JsonApiResource(type = "deliveries")
+  public record DeliveryChanges(
+      @JsonApiId String id, @JsonApiAttribute PatchPresence<List<Address>> stops) {}
 
   @JsonApiResource(type = "sections")
   public record Section(
@@ -487,6 +526,38 @@ class SpringdocTestApplication {
           .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink("/articles"))));
     }
 
+    @PostMapping("/contacts")
+    ContactDetails createContact(@Validated(Create.class) @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @PostMapping("/contacts/draft")
+    ContactDetails draftContact(@Valid @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @GetMapping("/deliveries/{id}")
+    Delivery delivery(@PathVariable("id") String id) {
+      var address = new Address();
+      address.postalCode = 7;
+      return new Delivery(id, address, List.of(address), Map.of("home", address));
+    }
+
+    @PostMapping("/deliveries")
+    Delivery createDelivery(@Valid @RequestBody Delivery input) {
+      return input;
+    }
+
+    @PatchMapping("/deliveries/{id}")
+    @JsonApiPatchTarget("deliveries")
+    Delivery editDelivery(@PathVariable("id") String id, @RequestBody DeliveryChanges input) {
+      var stops =
+          input.stops() instanceof PatchPresence.Present<List<Address>>(var values)
+              ? values
+              : List.<Address>of();
+      return new Delivery(id, delivery(id).destination(), stops, Map.of());
+    }
+
     @GetMapping("/sections")
     Section section() {
       var author =
@@ -500,6 +571,16 @@ class SpringdocTestApplication {
           ResourceReference.ofId("1"),
           ResourceReference.ofResource(lead),
           ResourceReference.ofId("7"));
+    }
+
+    @GetMapping("/articles/editorial-card")
+    Editorial.Card editorialCard() {
+      return new Editorial.Card("1", "News");
+    }
+
+    @GetMapping("/directory-card")
+    Directory.Card directoryCard() {
+      return new Directory.Card("2", "555");
     }
 
     @GetMapping("/books")

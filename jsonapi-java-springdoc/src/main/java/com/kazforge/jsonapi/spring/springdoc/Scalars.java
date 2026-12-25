@@ -3,6 +3,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 import static com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.*;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.kazforge.jsonapi.patch.PatchPresence;
 import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.core.util.ModelCopy;
@@ -17,12 +18,18 @@ import jakarta.validation.metadata.*;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.util.*;
+import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.utils.SpringDocAnnotationsUtils;
+import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Nullness;
+import org.springframework.core.annotation.AnnotationUtils;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.validation.annotation.ValidationAnnotationUtils;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
@@ -40,6 +47,8 @@ final class Scalars {
   private final BeanDescriptor bean;
   private final Set<String> notes;
   private final Class<?>[] groups;
+  private final Components local = new Components();
+  private final @Nullable Validated validated;
   private final Schema<?> resolved;
 
   Scalars(Class<?> model, @Nullable MethodParameter input, Validator validator, Set<String> notes) {
@@ -57,6 +66,18 @@ final class Scalars {
         });
     this.notes = notes;
     bean = validator.getConstraintsForClass(model);
+    groups = validationGroups(input);
+    validated =
+        groups.length == 0
+            ? null
+            : AnnotationUtils.synthesizeAnnotation(Map.of("value", groups), Validated.class, null);
+    // Resolution in a scratch registry prevents adding or changing application components.
+    var ref = SpringDocAnnotationsUtils.extractSchema(local, model, null, null, SpecVersion.V31);
+    String key = Objects.requireNonNull(ref.get$ref()).substring("#/components/schemas/".length());
+    resolved = Objects.requireNonNull(local.getSchemas().get(key));
+  }
+
+  static Class<?>[] validationGroups(@Nullable MethodParameter input) {
     // MVC uses the first validation-triggering annotation on the body parameter.
     var hints =
         input == null
@@ -67,17 +88,12 @@ final class Scalars {
                 .findFirst()
                 .orElse(null);
     if (hints == null) {
-      groups = new Class<?>[0];
-    } else if (hints.length == 0) {
-      groups = new Class<?>[] {Default.class};
-    } else {
-      groups = Arrays.copyOf(hints, hints.length, Class[].class);
+      return new Class<?>[0];
     }
-    // Resolution in a scratch registry prevents adding or changing application components.
-    var local = new Components();
-    var ref = SpringDocAnnotationsUtils.extractSchema(local, model, null, null, SpecVersion.V31);
-    String key = Objects.requireNonNull(ref.get$ref()).substring("#/components/schemas/".length());
-    resolved = Objects.requireNonNull(local.getSchemas().get(key));
+    if (hints.length == 0) {
+      return new Class<?>[] {Default.class};
+    }
+    return Arrays.copyOf(hints, hints.length, Class[].class);
   }
 
   private static io.swagger.v3.oas.annotations.media.@Nullable Schema schema(
@@ -155,7 +171,10 @@ final class Scalars {
         .anyMatch(c -> c instanceof NotEmpty || c instanceof Size size && size.min() > 0);
   }
 
-  void addAttribute(Schema<?> attributes, Attribute attribute) {
+  void addAttribute(
+      Schema<?> attributes,
+      Attribute attribute,
+      BiFunction<Schema<?>, Components, Schema<?>> stage) {
     var property = properties.get(attribute.logicalName());
     var name = property == null ? attribute.name() : property.getName();
     if (!visible(name)) {
@@ -174,14 +193,14 @@ final class Scalars {
     if (tracked || needsProjection(descriptor, constraints)) {
       source = null;
     }
-    var scalar = resolveScalar(attribute, member, override, source);
+    var cascade = descriptor != null && descriptor.isCascaded() ? validated : null;
+    var scalar = resolveScalar(attribute, member, override, source, cascade, stage);
     if (replacesSchema(override)) {
       attributes.addProperty(attribute.name(), scalar);
       return;
     }
     // Springdoc also caches unwrapped scalar results across operations.
     scalar = ModelCopy.deepCopy(scalar);
-    rejectUnsupported(attribute, scalar);
     applyConstraints(scalar, constraints, attribute.name(), notes);
     boolean nullable = !nonNull && acceptsNull(attribute, member);
     attributes.addProperty(attribute.name(), applyNullability(attribute, scalar, nullable));
@@ -191,7 +210,9 @@ final class Scalars {
       Attribute attribute,
       @Nullable AnnotatedMember member,
       io.swagger.v3.oas.annotations.media.@Nullable Schema override,
-      @Nullable Schema<?> source) {
+      @Nullable Schema<?> source,
+      @Nullable Validated cascade,
+      BiFunction<Schema<?>, Components, Schema<?>> stage) {
     if (member != null && hasCodecOrFormat(member) && !replacesSchema(override)) {
       notes.add(attribute.name() + ": property codec or format requires an application schema");
       if (override == null) {
@@ -207,15 +228,47 @@ final class Scalars {
       }
       return scalar;
     }
-    if (source != null) {
-      return source;
+    if (!replacesSchema(override)
+        && attribute.omission() != Omission.UNSPECIFIED
+        && !BeanUtils.isSimpleValueType(attribute.javaHint())
+        && hasPresenceMembers(attribute.javaHint())) {
+      notes.add(attribute.name() + ": nested PATCH presence members require an application schema");
+      return WireSchemas.typedSchema("object");
     }
-    return SpringDocAnnotationsUtils.extractSchema(
-        new Components(),
-        attribute.javaHint(),
-        null,
-        override == null ? null : new Annotation[] {override},
-        SpecVersion.V31);
+    if (source != null && cascade == null) {
+      return stage.apply(source, local);
+    }
+    var nested = new Components();
+    var value =
+        SpringDocAnnotationsUtils.extractSchema(
+            nested,
+            valueType(attribute),
+            null,
+            Stream.of(override, cascade).filter(Objects::nonNull).toArray(Annotation[]::new),
+            SpecVersion.V31);
+    return stage.apply(source != null ? source : value, nested);
+  }
+
+  private static boolean hasPresenceMembers(Class<?> type) {
+    var mapper = Json31.mapper();
+    return mapper
+        ._serializationContext()
+        .introspectBeanDescription(mapper.constructType(type))
+        .findProperties()
+        .stream()
+        .anyMatch(property -> property.getRawPrimaryType() == PatchPresence.class);
+  }
+
+  private Type valueType(Attribute attribute) {
+    var property = properties.get(attribute.logicalName());
+    if (property != null) {
+      var declared = property.getPrimaryType();
+      var type = attribute.omission() == Omission.TRACKED ? declared.containedType(0) : declared;
+      if (type != null && type.hasRawClass(attribute.javaHint())) {
+        return type;
+      }
+    }
+    return attribute.javaHint();
   }
 
   // Swagger infers constraints before MVC selects groups and before we account for
@@ -280,28 +333,23 @@ final class Scalars {
         || member.hasAnnotation(JsonDeserialize.class);
   }
 
-  private static void rejectUnsupported(Attribute attribute, Schema<?> scalar) {
-    if (scalar.get$ref() != null
-        || scalar.getItems() != null
-        || scalar.getProperties() != null
-        || scalar.getOneOf() != null) {
-      throw new UnsupportedOperationException("Unsupported attribute " + attribute.name());
-    }
-  }
-
   private static Schema<?> applyNullability(
       Attribute attribute, Schema<?> scalar, boolean nullable) {
+    if (nullable
+        && (scalar.get$ref() != null
+            || scalar.getEnum() != null
+            || scalar.getAllOf() != null
+            || scalar.getOneOf() != null
+            || scalar.getAnyOf() != null)) {
+      var union = new Schema<>();
+      union.addAnyOfItem(scalar);
+      union.addAnyOfItem(WireSchemas.typedSchema("null"));
+      return union;
+    }
     if (nullable && scalar.getTypes() != null) {
-      if (scalar.getEnum() != null) {
-        var union = new Schema<>();
-        union.addAnyOfItem(scalar);
-        union.addAnyOfItem(WireSchemas.typedSchema("null"));
-        scalar = union;
-      } else {
-        var types = new LinkedHashSet<>(scalar.getTypes());
-        types.add("null");
-        scalar.setTypes(types);
-      }
+      var types = new LinkedHashSet<>(scalar.getTypes());
+      types.add("null");
+      scalar.setTypes(types);
     }
     if (attribute.explicitNull() == ExplicitNull.REJECTED && scalar.getTypes() == null) {
       scalar.setNot(WireSchemas.typedSchema("null"));
@@ -353,6 +401,9 @@ final class Scalars {
       }
       case NotEmpty ignored when schema.getItems() != null ->
           schema.setMinItems(Math.max(1, Objects.requireNonNullElse(schema.getMinItems(), 0)));
+      case NotEmpty ignored when schema.getAdditionalProperties() != null ->
+          schema.setMinProperties(
+              Math.max(1, Objects.requireNonNullElse(schema.getMinProperties(), 0)));
       case NotEmpty ignored ->
           schema.setMinLength(Math.max(1, Objects.requireNonNullElse(schema.getMinLength(), 0)));
       case Size size when schema.getItems() != null -> {
@@ -366,6 +417,7 @@ final class Scalars {
                   size.max(), Objects.requireNonNullElse(schema.getMaxItems(), Integer.MAX_VALUE)));
         }
       }
+      case Size size when schema.getAdditionalProperties() != null -> applyMapSize(schema, size);
       case Size size -> {
         // Each code point occupies one or two UTF-16 units in a Java String.
         if (size.min() > 0) {
@@ -403,6 +455,19 @@ final class Scalars {
                   + ": verify "
                   + constraint.annotationType().getSimpleName()
                   + " in the application");
+    }
+  }
+
+  private static void applyMapSize(Schema<?> schema, Size size) {
+    if (size.min() > 0) {
+      schema.setMinProperties(
+          Math.max(size.min(), Objects.requireNonNullElse(schema.getMinProperties(), 0)));
+    }
+    if (size.max() < Integer.MAX_VALUE) {
+      schema.setMaxProperties(
+          Math.min(
+              size.max(),
+              Objects.requireNonNullElse(schema.getMaxProperties(), Integer.MAX_VALUE)));
     }
   }
 
