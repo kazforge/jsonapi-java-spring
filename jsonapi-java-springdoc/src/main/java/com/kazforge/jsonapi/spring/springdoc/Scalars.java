@@ -239,7 +239,7 @@ final class Scalars {
     if (override != null) {
       type.ctxAnnotations(new Annotation[] {override});
     }
-    var itemProperty = constrainedItems(attribute, descriptor);
+    boolean projectItems = hasItemConstraints(attribute, descriptor);
     var variants = new HashSet<String>();
     // A changed child reference can also change its parent. Let Swagger rebuild references,
     // including cycles, only while another model needs a distinct name.
@@ -247,32 +247,43 @@ final class Scalars {
     do {
       var resolver = new AttributeResolver(validator, schemas, variants, descriptor, groups);
       var context = resolver.context();
-      var value = context.resolve(type);
-      if (itemProperty != null && value.getItems() != null) {
-        resolver.applyItemConstraints(itemProperty, value);
-      }
+      Schema<?> value = context.resolve(type);
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
-        return variants.isEmpty() && source != null && itemProperty == null ? source : value;
+        if (projectItems && value.getItems() != null) {
+          applyItemConstraints(value.getItems(), descriptor, resolver, attribute.name());
+          // Keep the native array's access markers and other property annotations.
+          return Objects.requireNonNullElse(source, value).items(value.getItems());
+        }
+        return variants.isEmpty() && source != null ? source : value;
       }
     } while (variants.addAll(conflicts));
     notes.add(attribute.name() + ": conflicting component requires an application schema");
     return new Schema<>();
   }
 
-  private @Nullable BeanPropertyDefinition constrainedItems(
-      Attribute attribute, @Nullable PropertyDescriptor descriptor) {
-    var property = properties.get(attribute.logicalName());
-    if (property == null
-        || descriptor == null
-        || !property.getPrimaryType().isCollectionLikeType()
-        || replacesSchema(overrides.get(property.getName()))) {
-      return null;
+  private void applyItemConstraints(
+      Schema<?> items,
+      @Nullable PropertyDescriptor descriptor,
+      AttributeResolver resolver,
+      String name) {
+    for (var constraint : active(descriptor, true, groups)) {
+      if (constraint instanceof Size) {
+        apply(items, constraint, name, notes);
+      } else {
+        resolver.applyItemConstraint(items, constraint);
+      }
     }
-    return descriptor.getConstrainedContainerElementTypes().stream()
-            .anyMatch(ElementDescriptor::hasConstraints)
-        ? property
-        : null;
+  }
+
+  private boolean hasItemConstraints(Attribute attribute, @Nullable PropertyDescriptor descriptor) {
+    var property = properties.get(attribute.logicalName());
+    return descriptor != null
+        && property != null
+        && property.getPrimaryType().isCollectionLikeType()
+        && !replacesSchema(overrides.get(property.getName()))
+        && descriptor.getConstrainedContainerElementTypes().stream()
+            .anyMatch(ElementDescriptor::hasConstraints);
   }
 
   private Schema<?> codecSchema(

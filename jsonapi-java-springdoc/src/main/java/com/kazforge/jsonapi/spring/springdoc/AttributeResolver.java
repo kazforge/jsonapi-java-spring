@@ -15,7 +15,6 @@ import java.util.*;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JavaType;
-import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.databind.util.ClassUtil;
 
 /** Give Swagger the validation groups in effect at each property it resolves. */
@@ -77,8 +76,8 @@ final class AttributeResolver extends ModelResolver {
   }
 
   // Type-use constraints belong to the enclosing bean, independently of @Valid on the items.
-  void applyItemConstraints(BeanPropertyDefinition property, Schema<?> array) {
-    applyBeanValidatorAnnotations(property, array, new Annotation[0], null, false);
+  void applyItemConstraint(Schema<?> items, Annotation constraint) {
+    applyBeanValidatorAnnotations(items, new Annotation[] {constraint}, null, false);
   }
 
   private @Nullable PropertyDescriptor property(JavaType parent, String name) {

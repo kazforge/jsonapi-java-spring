@@ -214,6 +214,17 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void listItemLengthAccountsForUtf16() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"labels":["😀"]}}}
+        """;
+    checkContactRequest(body, 200, 200);
+    checkContactRequest(body.replace("😀", ""), 400, 200);
+    checkContactRequest(body.replace("😀", "abc"), 400, 200);
+  }
+
+  @Test
   void nestedConstraintsUseTheEndpointValidationGroup() throws Exception {
     checkContact("contact", "phone", 200, 400);
     checkContact("contact", "email", 400, 200);
@@ -277,6 +288,7 @@ class SpringdocHttpTest {
     assertEquals(0, document.at("/data/attributes/tree/root/children/0/score").asInt(-1));
     checkPayload(path, document, true);
     var attributes = payload(path).at("/properties/attributes/properties");
+    assertTrue(attributes.at("/heights/readOnly").asBoolean());
     var root = attributes.get("root");
     assertEquals("#/components/schemas/JsonApi.TreeNode.Unvalidated", root.path("$ref").asString());
     assertEquals(root, resolve(spec, attributes.get("tree")).at("/properties/root"));

@@ -96,6 +96,7 @@ class SpringdocTestApplication {
       @JsonApiId String id,
       @JsonApiAttribute @ArraySchema(schema = @Schema(description = "Contact score"))
           List<@Min(1) @Max(value = 10, groups = Create.class) Integer> scores,
+      @JsonApiAttribute List<@Size(min = 2, max = 2, groups = Create.class) String> labels,
       @JsonApiAttribute @Valid ContactList contacts,
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
@@ -115,7 +116,11 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "trees")
   public record Forest(
-      @JsonApiId String id, @JsonApiAttribute Node root, @JsonApiAttribute Tree tree) {}
+      @JsonApiId String id,
+      @JsonApiAttribute Node root,
+      @JsonApiAttribute Tree tree,
+      @JsonApiAttribute @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+          List<@Min(1) Integer> heights) {}
 
   public record Region(String code) {}
 
@@ -600,7 +605,7 @@ class SpringdocTestApplication {
     @GetMapping("/trees")
     Forest forest() {
       var root = new Node(1, List.of(new Node(0, List.of())));
-      return new Forest("1", root, new Tree(root));
+      return new Forest("1", root, new Tree(root), List.of(1));
     }
 
     @GetMapping("/sections")
