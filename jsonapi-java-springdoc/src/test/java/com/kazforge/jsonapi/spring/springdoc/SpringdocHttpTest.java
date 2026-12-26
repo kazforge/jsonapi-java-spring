@@ -220,6 +220,33 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void mapValuesInheritConstraintsFromTheirConvertedGroup() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"archive":{"2025-01-01":{}},
+        "calendar":{"2025-01-01":{"phone":"123"}}}}}
+        """;
+    exchange("POST", "/contacts", body, 200);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(body), true);
+    var invalid = body.replace("phone", "email");
+    exchange("POST", "/contacts", invalid, 400);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(invalid), false);
+  }
+
+  @Test
+  void nestedAndRecursiveReferencesUseTheSameResponseVariant() throws Exception {
+    var path = "/paths/~1trees/get/responses/200";
+    var document = exchange("GET", "/trees", null, 200);
+    assertEquals(0, document.at("/data/attributes/tree/root/children/0/score").asInt(-1));
+    checkPayload(path, document, true);
+    var attributes = payload(path).at("/properties/attributes/properties");
+    var root = attributes.get("root");
+    assertEquals("#/components/schemas/JsonApi.TreeNode.Unvalidated", root.path("$ref").asString());
+    assertEquals(root, resolve(spec, attributes.get("tree")).at("/properties/root"));
+    assertEquals(root, resolve(spec, root).at("/properties/children/items"));
+  }
+
+  @Test
   void nonCascadedAddressesDoNotEnforceTheDestinationMinimum() throws Exception {
     var body =
         """
@@ -248,7 +275,9 @@ class SpringdocHttpTest {
     assertEquals(address, createAttrs.at("/alternatives/additionalProperties/$ref"));
     var addressSchema = resolve(spec, createAttrs.get("destination"));
     assertEquals(1, addressSchema.at("/properties/post-code/minimum").asInt());
-    assertTrue(addressSchema.at("/properties/region/$ref").isString());
+    var region = addressSchema.at("/properties/region/$ref");
+    assertTrue(region.isString());
+    assertEquals(region, resolve(spec, attrs.get("destination")).at("/properties/region/$ref"));
     assertTrue(addressSchema.at("/properties/instructions/writeOnly").asBoolean());
     var document = exchange("GET", "/deliveries/1", null, 200);
     checkPayload(single, document, true);

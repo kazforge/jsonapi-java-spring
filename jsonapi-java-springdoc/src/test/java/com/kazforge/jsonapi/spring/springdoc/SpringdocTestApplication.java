@@ -29,6 +29,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import jakarta.validation.groups.ConvertGroup;
 import jakarta.validation.groups.Default;
+import java.time.LocalDate;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
@@ -53,6 +54,8 @@ class SpringdocTestApplication {
   interface Create {}
 
   interface Update {}
+
+  interface Publish extends Create {}
 
   static class Editorial {
     @JsonApiResource(type = "editorial-cards")
@@ -89,7 +92,22 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
           Contact backup,
-      @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred) {}
+      @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred,
+      @JsonApiAttribute Map<@Valid LocalDate, Contact> archive,
+      @JsonApiAttribute
+          Map<
+                  @Valid @ConvertGroup(from = Create.class, to = Default.class) LocalDate,
+                  @Valid @ConvertGroup(from = Create.class, to = Publish.class) Contact>
+              calendar) {}
+
+  @Schema(name = "TreeNode")
+  public record Node(@Min(1) int score, List<Node> children) {}
+
+  public record Tree(Node root) {}
+
+  @JsonApiResource(type = "trees")
+  public record Forest(
+      @JsonApiId String id, @JsonApiAttribute Node root, @JsonApiAttribute Tree tree) {}
 
   public record Region(String code) {}
 
@@ -564,6 +582,12 @@ class SpringdocTestApplication {
               ? values
               : List.<Address>of();
       return new Delivery(id, delivery(id).destination(), stops, Map.of());
+    }
+
+    @GetMapping("/trees")
+    Forest forest() {
+      var root = new Node(1, List.of(new Node(0, List.of())));
+      return new Forest("1", root, new Tree(root));
     }
 
     @GetMapping("/sections")

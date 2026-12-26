@@ -41,6 +41,7 @@ import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
+import tools.jackson.databind.util.ClassUtil;
 
 /** Join Core's logical names to Swagger properties and active MVC validation constraints. */
 final class Scalars {
@@ -229,20 +230,48 @@ final class Scalars {
     if (source != null && simple && source.get$ref() == null) {
       return source;
     }
-    var cascade = childGroups(descriptor);
-    var context = valueContext(cascade);
-    var validated =
-        cascade.length == 0
-            ? null
-            : AnnotationUtils.synthesizeAnnotation(Map.of("value", cascade), Validated.class, null);
+    return resolveValue(attribute, override, source, childGroups(descriptor));
+  }
+
+  private Schema<?> resolveValue(
+      Attribute attribute,
+      @Nullable Annotation override,
+      @Nullable Schema<?> source,
+      Class<?>[] cascade) {
     var annotations =
-        Stream.of(override, validated).filter(Objects::nonNull).toArray(Annotation[]::new);
-    var value =
-        context.resolve(
-            new AnnotatedType(valueType(attribute)).resolveAsRef(true).ctxAnnotations(annotations));
-    var property = source == null ? value : source;
-    schemas.stageAttribute(property, context, nativeModels, cascade);
-    return property;
+        Stream.of(override, validationHint(cascade))
+            .filter(Objects::nonNull)
+            .toArray(Annotation[]::new);
+    var type =
+        new AnnotatedType(valueType(attribute)).resolveAsRef(true).ctxAnnotations(annotations);
+    var variants = new HashSet<String>();
+    var role = schemas.attributeRole(cascade);
+    // A changed child reference can also change its parent. Let Swagger rebuild references,
+    // including cycles, only while another model needs a distinct name.
+    Set<String> conflicts;
+    do {
+      var context = valueContext(cascade, role, variants);
+      var value = context.resolve(type);
+      conflicts = schemas.stageAttribute(context, nativeModels);
+      if (conflicts.isEmpty()) {
+        return variants.isEmpty() && source != null ? source : value;
+      }
+    } while (variants.addAll(conflicts));
+    notes.add(attribute.name() + ": conflicting component requires an application schema");
+    return new Schema<>();
+  }
+
+  private static @Nullable Validated validationHint(Class<?>[] groups) {
+    if (groups.length == 0) {
+      return null;
+    }
+    // Swagger matches groups by equality. Expand inheritance after applying group conversions.
+    var inherited =
+        Arrays.stream(groups)
+            .flatMap(group -> ClassUtil.findRawSuperTypes(group, Object.class, true).stream())
+            .distinct()
+            .toArray(Class<?>[]::new);
+    return AnnotationUtils.synthesizeAnnotation(Map.of("value", inherited), Validated.class, null);
   }
 
   private Schema<?> codecSchema(
@@ -268,9 +297,12 @@ final class Scalars {
     if (property == null || groups.length == 0) {
       return new Class<?>[0];
     }
+    int valueIndex = Map.class.isAssignableFrom(property.getElementClass()) ? 1 : 0;
     var cascade =
         Stream.<CascadableDescriptor>concat(
-                Stream.of(property), property.getConstrainedContainerElementTypes().stream())
+                Stream.of(property),
+                property.getConstrainedContainerElementTypes().stream()
+                    .filter(element -> Objects.equals(element.getTypeArgumentIndex(), valueIndex)))
             .filter(CascadableDescriptor::isCascaded)
             .findFirst();
     if (cascade.isEmpty()) {
@@ -286,7 +318,8 @@ final class Scalars {
   }
 
   // Springdoc caches a model by type. Keep validation settings local to this attribute.
-  private static ModelConverterContext valueContext(Class<?>[] cascade) {
+  private static ModelConverterContext valueContext(
+      Class<?>[] cascade, String role, Set<String> variants) {
     // Swagger DEFAULT also applies ungrouped constraints to unrelated custom groups.
     var strategy = GroupsValidationStrategy.NEVER_IF_NO_CONTEXT;
     if (cascade.length == 0) {
@@ -295,11 +328,19 @@ final class Scalars {
       strategy = GroupsValidationStrategy.DEFAULT;
     }
     var config = new Configuration().openAPI31(true).groupsValidationStrategy(strategy);
+    var resolver =
+        new ModelResolver(Json31.mapper()) {
+          @Override
+          protected @Nullable String decorateModelName(
+              AnnotatedType type, @Nullable String originalName) {
+            var name = super.decorateModelName(type, originalName);
+            return name != null && variants.contains(name) ? "JsonApi." + name + "." + role : name;
+          }
+        };
+    resolver.setConfiguration(config);
     var converters = new ArrayList<>(ModelConverters.getInstance(true).getConverters());
-    converters.replaceAll(converter ->
-        converter.getClass() == ModelResolver.class
-            ? new ModelResolver(Json31.mapper()).configuration(config)
-            : converter);
+    converters.replaceAll(
+        converter -> converter.getClass() == ModelResolver.class ? resolver : converter);
     return new ModelConverterContextImpl(converters);
   }
 

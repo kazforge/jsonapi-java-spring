@@ -130,39 +130,25 @@ final class WireSchemas {
     }
   }
 
-  // The isolated converter context contains only the definitions for this attribute.
-  void stageAttribute(
-      Schema<?> property,
-      ModelConverterContext context,
-      ModelConverterContext nativeModels,
-      Class<?>[] groups) {
-    var target = valueSchema(property);
-    for (var entry : context.getDefinedModels().entrySet()) {
+  Set<String> stageAttribute(ModelConverterContext context, ModelConverterContext nativeModels) {
+    var conflicts = new HashSet<String>();
+    var definitions = context.getDefinedModels();
+    for (var entry : definitions.entrySet()) {
       var name = entry.getKey();
       var schema = entry.getValue();
       var original = nativeModels.getDefinedModels().get(name);
-      if (!hasComponentConflict(name, schema) && (original == null || original.equals(schema))) {
-        additions.addSchemas(name, schema);
-        continue;
+      if (hasComponentConflict(name, schema) || (original != null && !original.equals(schema))) {
+        conflicts.add(name);
       }
-      if (!(SCHEMA_REF + name).equals(target.get$ref())) {
-        throw new UnsupportedOperationException("Conflicting nested component: " + name);
-      }
-      var role = groups.length == 0 ? "Unvalidated" : "Group-" + names.groups(groups);
-      var variant = "JsonApi." + name + "." + role;
-      if (hasComponentConflict(variant, schema)) {
-        throw new UnsupportedOperationException("Conflicting attribute component: " + variant);
-      }
-      target.set$ref(SCHEMA_REF + variant);
-      additions.addSchemas(variant, schema);
     }
+    if (conflicts.isEmpty()) {
+      definitions.forEach(additions::addSchemas);
+    }
+    return conflicts;
   }
 
-  private static Schema<?> valueSchema(Schema<?> property) {
-    if (property.getAdditionalProperties() instanceof Schema<?> value) {
-      return value;
-    }
-    return property.getItems() == null ? property : property.getItems();
+  String attributeRole(Class<?>[] groups) {
+    return groups.length == 0 ? "Unvalidated" : "Group-" + names.groups(groups);
   }
 
   private boolean hasComponentConflict(String name, Schema<?> schema) {

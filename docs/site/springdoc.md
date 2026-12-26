@@ -75,5 +75,8 @@ use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups. Editin
 component changes every operation that references it. To change one operation, replace its
 schema or point it to your own copy of the affected components.
 
+If a nested component name still conflicts after Springdoc tries a validation-specific name,
+the attribute stays generic. Supply an explicit `@Schema` for that attribute.
+
 If resource mapping fails, Springdoc keeps its request and success schemas. Inferred error
 responses can still use JSON:API. Check `com.kazforge.jsonapi.spring.springdoc` logs for details.
