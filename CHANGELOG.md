@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.2.0](https://github.com/kazforge/jsonapi-java-spring/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+
+### Features
+
+* **springdoc:** document Spring MVC JSON:API operations in OpenAPI 3.1 ([27043a4](https://github.com/kazforge/jsonapi-java-spring/commit/27043a474ef5080980d99f74b7f31c298555cb07))
+* **springdoc:** reuse named JSON:API schemas ([a918a2e](https://github.com/kazforge/jsonapi-java-spring/commit/a918a2ef7ae2bca48c8bd64e25c24c96b9d49666))
+
+
+### Bug Fixes
+
+* **starter:** default to Boot 4.1.4 for patched Tomcat ([7d27997](https://github.com/kazforge/jsonapi-java-spring/commit/7d27997abec73648e8bd41a076df7b21768610cc))
+* **webmvc:** return client error for over-depth reads ([bdbfd0d](https://github.com/kazforge/jsonapi-java-spring/commit/bdbfd0d6d39a63f2009b2b1cf1af2869cf6ee5be))
+
 ## [1.1.0](https://github.com/kazforge/jsonapi-java-spring/compare/v1.0.0...v1.1.0) (2026-12-12)
 
 
