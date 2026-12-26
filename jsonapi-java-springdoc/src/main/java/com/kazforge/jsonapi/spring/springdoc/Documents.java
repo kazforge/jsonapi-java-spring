@@ -50,7 +50,8 @@ record Documents(
     JsonApi runtime,
     Validator validator,
     SpringDocConfigProperties config,
-    GenericResponseService responseService)
+    GenericResponseService responseService,
+    Supplier<SchemaNames> names)
     implements GlobalOperationComponentsCustomizer {
   private static final System.Logger LOGGER = System.getLogger(Documents.class.getName());
 
@@ -87,7 +88,7 @@ record Documents(
     }
     try {
       var staged = ModelCopy.deepCopy(operation);
-      var schemas = new WireSchemas(runtime, validator, components);
+      var schemas = new WireSchemas(runtime, validator, components, names.get());
       var attributes = mediaTypes(handler);
       responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
       if (errorBodies) {
@@ -105,7 +106,7 @@ record Documents(
                 requestOverrides(handler, body, attributes),
                 () ->
                     linkage
-                        ? WireSchemas.linkage(type)
+                        ? schemas.linkage(type)
                         : input(schemas, endpoint, handler, method, body)));
       }
       protocolErrors(staged.getResponses(), schemas, endpoint, method, body != null);
@@ -238,7 +239,7 @@ record Documents(
           handler, responses, attributes, dynamic && !declarations.containsKey("200"), errors);
     }
     Supplier<Schema<?>> success =
-        linkage ? () -> WireSchemas.linkage(type.getType()) : () -> schemas.response(type);
+        linkage ? () -> schemas.linkage(type.getType()) : () -> schemas.response(type);
     var produces = attributes.getMethodProduces();
     for (var entry : responses.entrySet()) {
       if (errorBody(entry) != errorBodies) {

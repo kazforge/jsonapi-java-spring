@@ -27,6 +27,9 @@ import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import jakarta.validation.groups.ConvertGroup;
+import jakarta.validation.groups.Default;
+import java.time.LocalDate;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
@@ -52,6 +55,18 @@ class SpringdocTestApplication {
 
   interface Update {}
 
+  interface Publish extends Create {}
+
+  static class Editorial {
+    @JsonApiResource(type = "editorial-cards")
+    public record Card(@JsonApiId String id, @JsonApiAttribute String headline) {}
+  }
+
+  static class Directory {
+    @JsonApiResource(type = "directory-cards")
+    public record Card(@JsonApiId String id, @JsonApiAttribute String phone) {}
+  }
+
   @JsonApiResource(type = "people")
   interface People {}
 
@@ -68,6 +83,68 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Nullable String body,
       @JsonApiRelationship ResourceReference<Person, UUID> author,
       @JsonApiRelationship List<ResourceReference<Person, UUID>> reviewers) {}
+
+  public record Contact(@NotNull(groups = Create.class) String phone, @NotNull String email) {}
+
+  public record ContactList(
+      Contact unchecked,
+      @Valid Contact checked,
+      @Valid @ConvertGroup(from = Create.class, to = Default.class) Contact converted) {}
+
+  @JsonApiResource(type = "contacts")
+  public record ContactDetails(
+      @JsonApiId String id,
+      @JsonApiAttribute @ArraySchema(schema = @Schema(description = "Contact score"))
+          List<@Min(1) @Max(value = 10, groups = Create.class) Integer> scores,
+      @JsonApiAttribute List<@Size(min = 2, max = 2, groups = Create.class) String> labels,
+      @JsonApiAttribute @Valid ContactList contacts,
+      @JsonApiAttribute @Valid Contact contact,
+      @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
+          Contact backup,
+      @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred,
+      @JsonApiAttribute Map<@Valid LocalDate, Contact> archive,
+      @JsonApiAttribute
+          Map<
+                  @Valid @ConvertGroup(from = Create.class, to = Default.class) LocalDate,
+                  @Valid @ConvertGroup(from = Create.class, to = Publish.class) Contact>
+              calendar) {}
+
+  @Schema(name = "TreeNode")
+  public record Node(@Min(1) int score, List<Node> children) {}
+
+  public record Tree(Node root) {}
+
+  @JsonApiResource(type = "trees")
+  public record Forest(
+      @JsonApiId String id,
+      @JsonApiAttribute Node root,
+      @JsonApiAttribute Tree tree,
+      @JsonApiAttribute @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+          List<@Min(1) Integer> heights) {}
+
+  public record Region(String code) {}
+
+  public static class Address {
+    public Region region = new Region("DE");
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable String instructions;
+
+    @JsonProperty("post-code")
+    @Min(1)
+    public int postalCode;
+  }
+
+  @JsonApiResource(type = "deliveries")
+  public record Delivery(
+      @JsonApiId String id,
+      @JsonApiAttribute @Valid Address destination,
+      @JsonApiAttribute List<Address> stops,
+      @JsonApiAttribute @Size(max = 2) Map<String, Address> alternatives) {}
+
+  @JsonApiResource(type = "deliveries")
+  public record DeliveryChanges(
+      @JsonApiId String id, @JsonApiAttribute PatchPresence<List<Address>> stops) {}
 
   @JsonApiResource(type = "sections")
   public record Section(
@@ -310,7 +387,7 @@ class SpringdocTestApplication {
   GroupedOpenApi reservedErrorComponent() {
     return GroupedOpenApi.builder()
         .group("reserved")
-        .pathsToMatch("/component-collision")
+        .pathsToMatch("/component-collision", "/contacts")
         .addOperationCustomizer(new ReservedErrorSchema())
         .build();
   }
@@ -441,6 +518,7 @@ class SpringdocTestApplication {
           "Article", new ObjectSchema().addProperty("title", new StringSchema().maxLength(1)));
       components.addSchemas(
           "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
+      components.addSchemas("Contact", new ObjectSchema().description("Application contact"));
       // Keep both unrelated schemas reachable when Springdoc prunes unused components.
       operation
           .getResponses()
@@ -487,6 +565,49 @@ class SpringdocTestApplication {
           .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink("/articles"))));
     }
 
+    @PostMapping("/contacts")
+    ContactDetails createContact(@Validated(Create.class) @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @PostMapping("/contacts/publish")
+    ContactDetails publishContact(@Validated(Publish.class) @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @PostMapping("/contacts/draft")
+    ContactDetails draftContact(@Valid @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @GetMapping("/deliveries/{id}")
+    Delivery delivery(@PathVariable("id") String id) {
+      var address = new Address();
+      address.postalCode = 7;
+      return new Delivery(id, address, List.of(address), Map.of("home", address));
+    }
+
+    @PostMapping("/deliveries")
+    Delivery createDelivery(@Valid @RequestBody Delivery input) {
+      return input;
+    }
+
+    @PatchMapping("/deliveries/{id}")
+    @JsonApiPatchTarget("deliveries")
+    Delivery editDelivery(@PathVariable("id") String id, @RequestBody DeliveryChanges input) {
+      var stops =
+          input.stops() instanceof PatchPresence.Present<List<Address>>(var values)
+              ? values
+              : List.<Address>of();
+      return new Delivery(id, delivery(id).destination(), stops, Map.of());
+    }
+
+    @GetMapping("/trees")
+    Forest forest() {
+      var root = new Node(1, List.of(new Node(0, List.of())));
+      return new Forest("1", root, new Tree(root), List.of(1));
+    }
+
     @GetMapping("/sections")
     Section section() {
       var author =
@@ -500,6 +621,16 @@ class SpringdocTestApplication {
           ResourceReference.ofId("1"),
           ResourceReference.ofResource(lead),
           ResourceReference.ofId("7"));
+    }
+
+    @GetMapping("/articles/editorial-card")
+    Editorial.Card editorialCard() {
+      return new Editorial.Card("1", "News");
+    }
+
+    @GetMapping("/directory-card")
+    Directory.Card directoryCard() {
+      return new Directory.Card("2", "555");
     }
 
     @GetMapping("/books")

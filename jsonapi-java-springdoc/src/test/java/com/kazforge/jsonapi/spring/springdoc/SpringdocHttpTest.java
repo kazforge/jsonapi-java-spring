@@ -67,11 +67,11 @@ class SpringdocHttpTest {
   }
 
   private void checkPayload(String path, JsonNode body, boolean valid) {
-    var schema = jsonApi(spec.at(path)).path("schema");
-    if (schema.has("$ref")) {
-      schema = spec.at(schema.path("$ref").asString().substring(1));
-    }
-    assertTrue(schema.isObject(), path);
+    var target = jsonApi(spec.at(path)).path("schema");
+    assertTrue(target.isObject(), path);
+    var schema = mapper.createObjectNode();
+    schema.putArray("allOf").add(target);
+    schema.set("components", spec.path("components"));
     var errors = schemas.getSchema(schema).validate(body);
     assertEquals(valid, errors.isEmpty(), () -> path + " " + errors);
   }
@@ -144,7 +144,17 @@ class SpringdocHttpTest {
   }
 
   private JsonNode payload(String path) {
-    return jsonApi(spec.at(path)).at("/schema/properties/data");
+    return data(spec, spec.at(path));
+  }
+
+  private static JsonNode resolve(JsonNode document, JsonNode schema) {
+    var reference = schema.path("$ref");
+    return reference.isString() ? document.at(reference.asString().substring(1)) : schema;
+  }
+
+  private static JsonNode data(JsonNode document, JsonNode message) {
+    return resolve(
+        document, resolve(document, jsonApi(message).path("schema")).at("/properties/data"));
   }
 
   @Test
@@ -153,19 +163,213 @@ class SpringdocHttpTest {
     validateOpenApi(group);
     var content = "/paths/~1articles/get/responses/200/content";
     assertEquals(spec.at(content), group.at(content));
-    var resource = content + "/application~1vnd.api+json/schema/properties/data/items";
+    var list = data(group, group.at("/paths/~1articles/get/responses/200"));
     assertEquals(
         "people",
-        group
+        resolve(group, list.path("items"))
             .at(
-                resource
-                    + "/properties/relationships/properties/author/properties/data/properties/type/enum/0")
+                "/properties/relationships/properties/author/properties/data/properties/type/enum/0")
             .asString());
     assertEquals(
         spec.at("/paths/~1articles~1{id}/patch/requestBody"),
         group.at("/paths/~1articles~1{id}/patch/requestBody"));
     assertFalse(group.at("/paths/~1ordinary").isMissingNode());
     assertTrue(group.at("/paths/~1notes").isMissingNode());
+  }
+
+  @Test
+  void reusesWireModelsWithoutMergingDifferentRequestContracts() {
+    var output = jsonApi(spec.at("/paths/~1articles/post/responses/201")).path("schema");
+    assertEquals(
+        "#/components/schemas/JsonApi.Article.ResponseDocument", output.path("$ref").asString());
+    assertEquals(
+        output, jsonApi(spec.at("/paths/~1articles~1{id}/patch/responses/200")).path("schema"));
+    var single = resolve(spec, output).at("/properties/data/$ref");
+    var collection = jsonApi(spec.at("/paths/~1articles/get/responses/200")).path("schema");
+    assertEquals("#/components/schemas/JsonApi.Article.ResponseResource", single.asString());
+    assertEquals(single, resolve(spec, collection).at("/properties/data/items/$ref"));
+
+    // All three endpoints accept NewArticle, but each enforces a different request contract.
+    var creates =
+        List.of("articles", "manual", "mixed").stream()
+            .map(path ->
+                jsonApi(spec.at("/paths/~1" + path + "/post/requestBody")).at("/schema/$ref"))
+            .toList();
+    assertTrue(creates.stream().allMatch(JsonNode::isString));
+    assertEquals(3L, creates.stream().distinct().count());
+  }
+
+  @Test
+  void listItemsUseTheEndpointValidationGroup() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"scores":[0]}}}
+        """;
+    checkContactRequest(body, 200, 400);
+    checkContactRequest(body.replace("[0]", "[11]"), 400, 200);
+    var items =
+        payload("/paths/~1contacts/post/requestBody")
+            .at("/properties/attributes/properties/scores/items");
+    assertEquals("Contact score", items.path("description").asString());
+  }
+
+  @Test
+  void listItemLengthAccountsForUtf16() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"labels":["😀"]}}}
+        """;
+    checkContactRequest(body, 200, 200);
+    checkContactRequest(body.replace("😀", ""), 400, 200);
+    checkContactRequest(body.replace("😀", "abc"), 400, 200);
+  }
+
+  @Test
+  void nestedConstraintsUseTheEndpointValidationGroup() throws Exception {
+    checkContact("contact", "phone", 200, 400);
+    checkContact("contact", "email", 400, 200);
+    checkContact("backup", "phone", 400, 400);
+    checkContact("backup", "email", 200, 200);
+  }
+
+  private void checkContact(String property, String field, int create, int draft) throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"%s":{"%s":"123"}}}}
+        """
+            .formatted(property, field);
+    checkContactRequest(body, create, draft);
+  }
+
+  private void checkContactRequest(String body, int create, int draft) throws Exception {
+    exchange("POST", "/contacts", body, create);
+    exchange("POST", "/contacts/draft", body, draft);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(body), create == 200);
+    checkPayload("/paths/~1contacts~1draft/post/requestBody", mapper.readTree(body), draft == 200);
+  }
+
+  @Test
+  void cascadesAndConvertsInheritedGroupsAtEachProperty() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"backup":{"email":"a"},
+        "contacts":{"unchecked":{},"checked":{"phone":"123"},"converted":{"email":"b"}}}}}
+        """;
+    checkPublish(body, 200);
+    checkPublish(body.replace("\"email\":\"a\"", "\"phone\":\"123\""), 400);
+    checkPublish(body.replace("\"email\":\"b\"", "\"phone\":\"123\""), 400);
+    checkPublish(body.replace("phone", "email"), 400);
+  }
+
+  private void checkPublish(String body, int status) throws Exception {
+    exchange("POST", "/contacts/publish", body, status);
+    checkPayload(
+        "/paths/~1contacts~1publish/post/requestBody", mapper.readTree(body), status == 200);
+  }
+
+  @Test
+  void mapValuesInheritConstraintsFromTheirConvertedGroup() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"archive":{"2025-01-01":{}},
+        "calendar":{"2025-01-01":{"phone":"123"}}}}}
+        """;
+    exchange("POST", "/contacts", body, 200);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(body), true);
+    var invalid = body.replace("phone", "email");
+    exchange("POST", "/contacts", invalid, 400);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(invalid), false);
+  }
+
+  @Test
+  void nestedAndRecursiveReferencesUseTheSameResponseVariant() throws Exception {
+    var path = "/paths/~1trees/get/responses/200";
+    var document = exchange("GET", "/trees", null, 200);
+    assertEquals(0, document.at("/data/attributes/tree/root/children/0/score").asInt(-1));
+    checkPayload(path, document, true);
+    var attributes = payload(path).at("/properties/attributes/properties");
+    assertTrue(attributes.at("/heights/readOnly").asBoolean());
+    var root = attributes.get("root");
+    assertEquals("#/components/schemas/JsonApi.TreeNode.Unvalidated", root.path("$ref").asString());
+    assertEquals(root, resolve(spec, attributes.get("tree")).at("/properties/root"));
+    assertEquals(root, resolve(spec, root).at("/properties/children/items"));
+  }
+
+  @Test
+  void nonCascadedAddressesDoNotEnforceTheDestinationMinimum() throws Exception {
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":7},
+         "stops":[{"post-code":0}],"alternatives":{"home":{"post-code":0}}}}}
+        """;
+    var created = exchange("POST", "/deliveries", body, 200);
+    checkPayload("/paths/~1deliveries/post/responses/200", created, true);
+    checkPayload("/paths/~1deliveries/post/requestBody", mapper.readTree(body), true);
+  }
+
+  @Test
+  void reusesNestedSchemasForEquivalentValidation() throws Exception {
+    var single = "/paths/~1deliveries~1{id}/get/responses/200";
+    var post = "/paths/~1deliveries/post";
+    var patch = "/paths/~1deliveries~1{id}/patch";
+    var attrs = payload(single).at("/properties/attributes/properties");
+    var address = attrs.at("/destination/$ref");
+    assertTrue(address.isString(), attrs.toString());
+    assertEquals(address, attrs.at("/stops/items/$ref"));
+    assertEquals(address, attrs.at("/alternatives/additionalProperties/$ref"));
+    var createAttrs = payload(post + "/requestBody").at("/properties/attributes/properties");
+    assertEquals(address, createAttrs.at("/stops/items/$ref"));
+    assertNotEquals(address, createAttrs.at("/destination/$ref"));
+    assertEquals(2, createAttrs.at("/alternatives/maxProperties").asInt());
+    assertEquals(address, createAttrs.at("/alternatives/additionalProperties/$ref"));
+    var addressSchema = resolve(spec, createAttrs.get("destination"));
+    assertEquals(1, addressSchema.at("/properties/post-code/minimum").asInt());
+    var region = addressSchema.at("/properties/region/$ref");
+    assertTrue(region.isString());
+    assertEquals(region, resolve(spec, attrs.get("destination")).at("/properties/region/$ref"));
+    assertTrue(addressSchema.at("/properties/instructions/writeOnly").asBoolean());
+    var document = exchange("GET", "/deliveries/1", null, 200);
+    checkPayload(single, document, true);
+    checkPayload(post + "/requestBody", document, true);
+    var invalid = document.toString().replace("\"post-code\":7", "\"post-code\":0");
+    checkPayload(post + "/requestBody", mapper.readTree(invalid), false);
+    exchange("POST", "/deliveries", invalid, 400);
+    var withInstructions =
+        document
+            .toString()
+            .replace("\"post-code\":7", "\"post-code\":7,\"instructions\":\"Ring bell\"");
+    var created = exchange("POST", "/deliveries", withInstructions, 200);
+    assertTrue(created.findValues("instructions").isEmpty());
+    checkPayload(post + "/responses/200", created, true);
+    var changes =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"stops":[{"post-code":9,"region":{"code":"DE"}}]}}}
+        """;
+    checkPayload(patch + "/requestBody", mapper.readTree(changes), true);
+    assertTrue(
+        payload(patch + "/requestBody")
+            .at("/properties/attributes/properties/stops")
+            .findValues("$ref")
+            .contains(address));
+    var edited = exchange("PATCH", "/deliveries/1", changes, 200);
+    checkPayload(patch + "/responses/200", edited, true);
+    assertEquals(9, edited.at("/data/attributes/stops/0/post-code").asInt());
+  }
+
+  @Test
+  void qualifiesBothCollidingClassesEvenWhenOnlyOneIsInTheGroup() throws Exception {
+    var editorialPath = "/paths/~1articles~1editorial-card/get/responses/200";
+    var directoryPath = "/paths/~1directory-card/get/responses/200";
+    var prefix = "JsonApi." + SpringdocTestApplication.class.getName() + ".";
+    var editorial = prefix + "Editorial.Card.ResponseDocument";
+    assertReference(editorial, spec.at(editorialPath));
+    assertReference(prefix + "Directory.Card.ResponseDocument", spec.at(directoryPath));
+    assertTrue(payload(editorialPath).at("/properties/attributes/properties/headline").isObject());
+    assertTrue(payload(directoryPath).at("/properties/attributes/properties/phone").isObject());
+
+    var publishing = exchange("GET", "/v3/api-docs/publishing", null, 200);
+    assertTrue(publishing.at(directoryPath).isMissingNode());
+    assertReference(editorial, publishing.at(editorialPath));
   }
 
   @Test
@@ -290,8 +494,8 @@ class SpringdocHttpTest {
     var list = payload("/paths/~1articles/get/responses/200");
     assertEquals("array", list.path("type").asString());
     assertFalse(
-        list.at(
-                "/items/properties/relationships/properties/author/properties/data/additionalProperties")
+        resolve(spec, list.path("items"))
+            .at("/properties/relationships/properties/author/properties/data/additionalProperties")
             .asBoolean(true));
     var flat = exchange("GET", "/ordinary", null, 200);
     assertEquals("News", flat.path("title").asString());
@@ -333,16 +537,13 @@ class SpringdocHttpTest {
   }
 
   private List<String> includedTypes(String resource) {
-    var included =
-        spec.at(
-            "/paths/~1"
-                + resource
-                + "/get/responses/200/content/application~1vnd.api+json/schema/properties/included");
+    var response = spec.at("/paths/~1" + resource + "/get/responses/200");
+    var included = resolve(spec, jsonApi(response).path("schema")).at("/properties/included");
     assertFalse(included.has("maxItems"));
     return included
         .at("/items/oneOf")
         .valueStream()
-        .map(choice -> choice.at("/properties/type/enum/0").asString())
+        .map(choice -> resolve(spec, choice).at("/properties/type/enum/0").asString())
         .sorted()
         .toList();
   }
@@ -361,7 +562,7 @@ class SpringdocHttpTest {
     exchange("PATCH", "/author", "{\"data\":[]}", 400);
     var many = payload("/paths/~1editors/get/responses/200");
     assertEquals("array", many.path("type").asString());
-    assertEquals("string", many.at("/items/properties/id/type").asString());
+    assertEquals("string", resolve(spec, many.path("items")).at("/properties/id/type").asString());
     var editors = exchange("GET", "/editors", null, 200);
     checkPayload("/paths/~1editors/get/responses/200", editors, true);
     assertTrue(editors.path("data").isEmpty());
@@ -446,7 +647,7 @@ class SpringdocHttpTest {
     assertEquals(value, count.path("example"));
     var earlier = spec.at("/paths/~1earlier/get/responses/200");
     assertTrue(jsonApi(earlier).at("/examples/owned/value/app").asBoolean());
-    assertTrue(jsonApi(earlier).at("/schema/properties/data").isObject());
+    assertTrue(data(spec, earlier).isObject());
     assertEquals("Current article", earlier.path("description").asString());
     var custom = jsonApi(spec.at("/paths/~1custom/get/responses/200"));
     assertEquals("Custom body", custom.at("/schema/description").asString());
@@ -547,7 +748,7 @@ class SpringdocHttpTest {
       var media = jsonApi(spec.at("/paths/~1manual/post/" + message));
       assertEquals("vendor", media.at("/examples/shared/value").asString());
       assertEquals("extra", media.at("/examples/extra/value").asString());
-      assertTrue(media.at("/schema/properties/data").isObject());
+      assertTrue(resolve(spec, media.path("schema")).at("/properties/data").isObject());
     }
     assertEquals(
         "#/components/schemas/NewArticle",
@@ -603,15 +804,19 @@ class SpringdocHttpTest {
   void unrelatedComponentsDoNotOverrideProjectedSchemas() throws Exception {
     var group = exchange("GET", "/v3/api-docs/reserved", null, 200);
     validateOpenApi(group);
+    var contact = data(group, group.at("/paths/~1contacts/post/requestBody"));
+    assertEquals(
+        "#/components/schemas/Contact",
+        contact.at("/properties/attributes/properties/preferred/$ref").asString());
+    assertEquals(
+        "Application contact", group.at("/components/schemas/Contact/description").asString());
     assertEquals(1, group.at("/components/schemas/Article/properties/title/maxLength").asInt());
     var operation = group.at("/paths/~1component-collision/get");
     assertEquals(
         mapper.valueToTree(List.of("PUBLIC", "PRIVATE")),
         operation.at("/parameters/2/schema/enum"));
     var responses = operation.path("responses");
-    var title =
-        jsonApi(responses.path("200"))
-            .at("/schema/properties/data/properties/attributes/properties/title");
+    var title = data(group, responses.path("200")).at("/properties/attributes/properties/title");
     assertEquals("string", title.path("type").asString());
     assertFalse(title.has("maxLength"));
     var reserved = group.at("/components/schemas/JsonApi.ErrorDocument");

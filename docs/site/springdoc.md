@@ -29,7 +29,7 @@ at the same version. It includes Springdoc's WebMVC API. Use Boot's BOM to manag
 <!-- x-release-please-end -->
 
 Start the [article controller](getting-started.md#implement-a-first-controller) and inspect
-`/v3/api-docs`. The title is under `data.attributes.title`.
+`/v3/api-docs`. Follow the schema's `$ref` into `components.schemas` to see the response document.
 
 ```bash
 curl -fsS http://localhost:8080/v3/api-docs |
@@ -43,8 +43,12 @@ For Swagger UI on Boot 4.2.1, use Springdoc 3.3.0 for both the WebMVC API and
 
 Only `@JsonApiEndpoint` handlers use JSON:API documents. Other MVC handlers keep their
 Springdoc schemas. OpenAPI 3.1 describes resource and collection responses, single-resource
-POST, typed PATCH and [relationship linkage](relationships.md). Requests use the active
-validation groups and distinguish omitted PATCH fields from explicit `null`.
+POST, typed PATCH and [relationship linkage](relationships.md). Component names use the DTO
+and its role, for example `JsonApi.Article.ResponseDocument`. DTOs with the same class name
+use their qualified names. Nested attribute objects, such as a delivery address, reuse
+Springdoc’s value schemas under `attributes`; they are not included resources. Requests use
+the active validation groups and distinguish omitted PATCH fields from explicit `null`.
+If a nested PATCH object has its own `PatchPresence` members, supply its schema with `@Schema`.
 
 String `@Size` counts UTF-16 units in Java. The schema counts code points, so it halves
 the minimum (rounding up) and keeps the maximum. These bounds are approximate.
@@ -67,7 +71,12 @@ without changing the request or success schema. A dynamic `ResponseEntity` succe
 Use Swagger's `@Schema` on individual fields and `@Content` for a specific media type.
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
 custom serializers and Java-specific validation patterns. For final programmatic changes,
-use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups.
+use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups. Editing a shared
+component changes every operation that references it. To change one operation, replace its
+schema or point it to your own copy of the affected components.
+
+If a nested component name still conflicts after Springdoc tries a validation-specific name,
+the attribute stays generic. Supply an explicit `@Schema` for that attribute.
 
 If resource mapping fails, Springdoc keeps its request and success schemas. Inferred error
 responses can still use JSON:API. Check `com.kazforge.jsonapi.spring.springdoc` logs for details.

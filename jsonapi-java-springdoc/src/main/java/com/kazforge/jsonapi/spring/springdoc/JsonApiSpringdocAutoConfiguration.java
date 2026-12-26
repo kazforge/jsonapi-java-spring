@@ -6,9 +6,12 @@ import jakarta.validation.Validator;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
 import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springdoc.core.service.GenericResponseService;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.*;
 import org.springframework.context.annotation.Bean;
+import org.springframework.util.function.SingletonSupplier;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 @AutoConfiguration(after = JsonApiWebMvcAutoConfiguration.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
@@ -26,7 +29,14 @@ final class JsonApiSpringdocAutoConfiguration {
       JsonApi runtime,
       Validator validator,
       SpringDocConfigProperties config,
-      GenericResponseService responseService) {
-    return new Documents(runtime, validator, config, responseService);
+      GenericResponseService responseService,
+      ObjectProvider<RequestMappingHandlerMapping> mappings) {
+    var names =
+        SingletonSupplier.of(() ->
+            SchemaNames.from(
+                runtime,
+                mappings.stream()
+                    .flatMap(mapping -> mapping.getHandlerMethods().values().stream())));
+    return new Documents(runtime, validator, config, responseService, names::obtain);
   }
 }

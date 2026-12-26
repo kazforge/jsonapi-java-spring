@@ -14,6 +14,7 @@ import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
 import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.document.*;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
+import io.swagger.v3.core.converter.ModelConverterContext;
 import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.media.Schema;
@@ -23,6 +24,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import java.lang.reflect.Type;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
@@ -33,19 +35,23 @@ import org.springframework.web.bind.annotation.BindParam;
 final class WireSchemas {
   private static final String OBJECT_TYPE = "object";
   private static final String STRING_TYPE = "string";
+  private static final String SCHEMA_REF = "#/components/schemas/";
   private static final Schema<?> ERROR_DOCUMENT = errorDocument();
+  private static final Pattern COMPONENT_KEY = Pattern.compile("[a-zA-Z0-9._-]+");
 
   final Set<String> notes = new LinkedHashSet<>();
   private final JsonApi runtime;
   private final Validator validator;
+  private final SchemaNames names;
   private final Components components;
   private final Components additions = new Components();
   private @Nullable String errorName;
 
-  WireSchemas(JsonApi runtime, Validator validator, Components components) {
+  WireSchemas(JsonApi runtime, Validator validator, Components components, SchemaNames names) {
     this.runtime = runtime;
     this.validator = validator;
     this.components = components;
+    this.names = names;
   }
 
   // Commit only new definitions once the entire operation is supported.
@@ -109,19 +115,44 @@ final class WireSchemas {
   }
 
   private void queryComponent(Parameter parameter, String name, Schema<?> schema) {
-    if (!conflicts(components, name, schema) && !conflicts(additions, name, schema)) {
+    if (!hasComponentConflict(name, schema)) {
       additions.addSchemas(name, schema);
       return;
     }
     // Springdoc returns previously resolved models too. Inline the conflicting enum
     // only where the parameter or its items actually reference it.
     Schema<?> query = parameter.getSchema();
-    var reference = "#/components/schemas/" + name;
+    var reference = SCHEMA_REF + name;
     if (reference.equals(query.get$ref())) {
       parameter.setSchema(schema);
     } else if (query.getItems() != null && reference.equals(query.getItems().get$ref())) {
       query.setItems(schema);
     }
+  }
+
+  Set<String> stageAttribute(ModelConverterContext context, ModelConverterContext nativeModels) {
+    var conflicts = new HashSet<String>();
+    var definitions = context.getDefinedModels();
+    for (var entry : definitions.entrySet()) {
+      var name = entry.getKey();
+      var schema = entry.getValue();
+      var original = nativeModels.getDefinedModels().get(name);
+      if (hasComponentConflict(name, schema) || (original != null && !original.equals(schema))) {
+        conflicts.add(name);
+      }
+    }
+    if (conflicts.isEmpty()) {
+      definitions.forEach(additions::addSchemas);
+    }
+    return conflicts;
+  }
+
+  String attributeRole(Class<?>[] groups) {
+    return groups.length == 0 ? "Unvalidated" : "Group-" + names.groups(groups);
+  }
+
+  private boolean hasComponentConflict(String name, Schema<?> schema) {
+    return conflicts(components, name, schema) || conflicts(additions, name, schema);
   }
 
   private static boolean conflicts(Components components, String name, Schema<?> schema) {
@@ -148,12 +179,27 @@ final class WireSchemas {
   }
 
   Schema<Object> request(ResourceDescription description, MethodParameter input, boolean allowId) {
-    return document(resource(description, input.getParameterType(), input, allowId).schema());
+    var resource = resource(description, input.getParameterType(), input, allowId);
+    var role = description.use() == CREATE_READ ? "Create" : "Patch";
+    var name = names.component(input.getParameterType(), role);
+    if (description.use() == CREATE_READ && !allowId) {
+      name += ".ServerId";
+    }
+    var groups = names.groups(Scalars.validationGroups(input));
+    if (!groups.isEmpty()) {
+      name += ".Group-" + groups;
+    }
+    return named(name + "Document", document(named(name + "Resource", resource.schema())));
+  }
+
+  static boolean isEnvelope(ResolvableType type) {
+    return type.resolve() == JsonApiNullableResponse.class
+        || type.resolve() == JsonApiResponse.class;
   }
 
   Schema<Object> response(ResolvableType type) {
     boolean nullable = type.resolve() == JsonApiNullableResponse.class;
-    boolean envelope = nullable || type.resolve() == JsonApiResponse.class;
+    boolean envelope = isEnvelope(type);
     if (envelope) {
       type = type.getGeneric(0);
     }
@@ -170,7 +216,9 @@ final class WireSchemas {
     if (nullable) {
       item.addType("null");
     }
-    var document = document(many ? array(item) : item);
+    var name = names.component(type.toClass(), "Response");
+    var itemRef = named(name + (nullable ? "NullableResource" : "Resource"), item);
+    var document = document(many ? array(itemRef) : itemRef);
     if (envelope) {
       document.addProperty(LINKS, links());
       document.addProperty("meta", typedSchema(OBJECT_TYPE));
@@ -182,7 +230,17 @@ final class WireSchemas {
       included.forEach(choices::addOneOfItem);
       document.addProperty("included", array(included.size() == 1 ? included.getFirst() : choices));
     }
-    return document;
+    var cardinality = cardinality(many, nullable);
+    return named(name + cardinality + (envelope ? "Envelope" : "") + "Document", document);
+  }
+
+  private Schema<Object> named(String name, Schema<Object> schema) {
+    if (!COMPONENT_KEY.matcher(name).matches() || hasComponentConflict(name, schema)) {
+      // Keep the wire schema inline if the name is not an OpenAPI key or belongs to the app.
+      return schema;
+    }
+    additions.addSchemas(name, schema);
+    return ref(name);
   }
 
   private record Resource(Schema<Object> schema, List<Linkage> relationships) {}
@@ -201,9 +259,11 @@ final class WireSchemas {
           continue;
         }
         var target = Objects.requireNonNull(link.writeTarget());
-        var related =
-            resource(resolve(ResolvableType.forClass(target), RESOURCE_WRITE), target, null, true);
-        included.put(link.targetType(), related.schema());
+        var description = resolve(ResolvableType.forClass(target), RESOURCE_WRITE);
+        var related = resource(description, target, null, true);
+        included.put(
+            link.targetType(),
+            named(names.component(target, "ResponseResource"), related.schema()));
         pending.add(new Path(related, name + "."));
       }
     }
@@ -242,7 +302,7 @@ final class WireSchemas {
     if (!create) {
       result.addRequiredItem("id");
     }
-    var properties = new Scalars(model, input, validator, notes);
+    var properties = new Scalars(model, input, validator, this);
     var attributes = typedSchema(OBJECT_TYPE);
     for (var attribute : description.attributes()) {
       properties.addAttribute(attributes, attribute);
@@ -319,7 +379,7 @@ final class WireSchemas {
 
   private static Schema<Object> ref(String name) {
     Schema<Object> ref = new Schema<>();
-    ref.set$ref("#/components/schemas/" + name);
+    ref.set$ref(SCHEMA_REF + name);
     return ref;
   }
 
@@ -359,7 +419,7 @@ final class WireSchemas {
     return links;
   }
 
-  static Schema<Object> linkage(Type type) {
+  Schema<Object> linkage(Type type) {
     boolean many = LinkageBody.isIdentifierList(type);
     boolean nullable = type == JsonApiToOneRelationship.class;
     if (!many && !nullable && type != ResourceIdentifier.class) {
@@ -370,7 +430,16 @@ final class WireSchemas {
     id.setAdditionalProperties(false);
     id.addProperty("lid", typedSchema(STRING_TYPE));
     id.addProperty("meta", typedSchema(OBJECT_TYPE));
-    return document(many ? array(id) : id);
+    var item = named(nullable ? "JsonApi.NullableIdentifier" : "JsonApi.Identifier", id);
+    var cardinality = cardinality(many, nullable);
+    return named("JsonApi." + cardinality + "LinkageDocument", document(many ? array(item) : item));
+  }
+
+  private static String cardinality(boolean many, boolean nullable) {
+    if (many) {
+      return "Collection";
+    }
+    return nullable ? "Nullable" : "";
   }
 
   private static Schema<Object> identifier(Schema<?> type, boolean nullable) {
