@@ -86,9 +86,15 @@ class SpringdocTestApplication {
 
   public record Contact(@NotNull(groups = Create.class) String phone, @NotNull String email) {}
 
+  public record ContactList(
+      Contact unchecked,
+      @Valid Contact checked,
+      @Valid @ConvertGroup(from = Create.class, to = Default.class) Contact converted) {}
+
   @JsonApiResource(type = "contacts")
   public record ContactDetails(
       @JsonApiId String id,
+      @JsonApiAttribute @Valid ContactList contacts,
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
           Contact backup,
@@ -554,6 +560,11 @@ class SpringdocTestApplication {
 
     @PostMapping("/contacts")
     ContactDetails createContact(@Validated(Create.class) @RequestBody ContactDetails input) {
+      return input;
+    }
+
+    @PostMapping("/contacts/publish")
+    ContactDetails publishContact(@Validated(Publish.class) @RequestBody ContactDetails input) {
       return input;
     }
 

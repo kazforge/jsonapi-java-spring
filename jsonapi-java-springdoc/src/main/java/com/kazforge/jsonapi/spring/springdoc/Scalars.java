@@ -8,10 +8,7 @@ import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverterContext;
 import io.swagger.v3.core.converter.ModelConverterContextImpl;
 import io.swagger.v3.core.converter.ModelConverters;
-import io.swagger.v3.core.jackson.ModelResolver;
 import io.swagger.v3.core.util.AnnotationsUtils;
-import io.swagger.v3.core.util.Configuration;
-import io.swagger.v3.core.util.Configuration.GroupsValidationStrategy;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.Components;
@@ -28,20 +25,16 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Type;
 import java.math.BigDecimal;
 import java.util.*;
-import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.utils.SpringDocAnnotationsUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Nullness;
-import org.springframework.core.annotation.AnnotationUtils;
-import org.springframework.validation.annotation.Validated;
 import org.springframework.validation.annotation.ValidationAnnotationUtils;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.introspect.AnnotatedMember;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
-import tools.jackson.databind.util.ClassUtil;
 
 /** Join Core's logical names to Swagger properties and active MVC validation constraints. */
 final class Scalars {
@@ -51,6 +44,7 @@ final class Scalars {
 
   private final Map<String, BeanPropertyDefinition> properties = new HashMap<>();
   private final Map<String, io.swagger.v3.oas.annotations.media.Schema> overrides = new HashMap<>();
+  private final Validator validator;
   private final BeanDescriptor bean;
   private final Set<String> notes;
   private final Class<?>[] groups;
@@ -73,6 +67,7 @@ final class Scalars {
             overrides.put(property.getName(), override);
           }
         });
+    this.validator = validator;
     this.schemas = schemas;
     this.notes = schemas.notes;
     bean = validator.getConstraintsForClass(model);
@@ -230,27 +225,25 @@ final class Scalars {
     if (source != null && simple && source.get$ref() == null) {
       return source;
     }
-    return resolveValue(attribute, override, source, childGroups(descriptor));
+    return resolveValue(attribute, override, source, descriptor);
   }
 
   private Schema<?> resolveValue(
       Attribute attribute,
       @Nullable Annotation override,
       @Nullable Schema<?> source,
-      Class<?>[] cascade) {
-    var annotations =
-        Stream.of(override, validationHint(cascade))
-            .filter(Objects::nonNull)
-            .toArray(Annotation[]::new);
-    var type =
-        new AnnotatedType(valueType(attribute)).resolveAsRef(true).ctxAnnotations(annotations);
+      @Nullable PropertyDescriptor descriptor) {
+    var type = new AnnotatedType(valueType(attribute)).resolveAsRef(true);
+    if (override != null) {
+      type.ctxAnnotations(new Annotation[] {override});
+    }
     var variants = new HashSet<String>();
-    var role = schemas.attributeRole(cascade);
     // A changed child reference can also change its parent. Let Swagger rebuild references,
     // including cycles, only while another model needs a distinct name.
     Set<String> conflicts;
     do {
-      var context = valueContext(cascade, role, variants);
+      var context =
+          new AttributeResolver(validator, schemas, variants, descriptor, groups).context();
       var value = context.resolve(type);
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
@@ -259,19 +252,6 @@ final class Scalars {
     } while (variants.addAll(conflicts));
     notes.add(attribute.name() + ": conflicting component requires an application schema");
     return new Schema<>();
-  }
-
-  private static @Nullable Validated validationHint(Class<?>[] groups) {
-    if (groups.length == 0) {
-      return null;
-    }
-    // Swagger matches groups by equality. Expand inheritance after applying group conversions.
-    var inherited =
-        Arrays.stream(groups)
-            .flatMap(group -> ClassUtil.findRawSuperTypes(group, Object.class, true).stream())
-            .distinct()
-            .toArray(Class<?>[]::new);
-    return AnnotationUtils.synthesizeAnnotation(Map.of("value", inherited), Validated.class, null);
   }
 
   private Schema<?> codecSchema(
@@ -291,57 +271,6 @@ final class Scalars {
       scalar.setExample(override.example());
     }
     return scalar;
-  }
-
-  private Class<?>[] childGroups(@Nullable PropertyDescriptor property) {
-    if (property == null || groups.length == 0) {
-      return new Class<?>[0];
-    }
-    int valueIndex = Map.class.isAssignableFrom(property.getElementClass()) ? 1 : 0;
-    var cascade =
-        Stream.<CascadableDescriptor>concat(
-                Stream.of(property),
-                property.getConstrainedContainerElementTypes().stream()
-                    .filter(element -> Objects.equals(element.getTypeArgumentIndex(), valueIndex)))
-            .filter(CascadableDescriptor::isCascaded)
-            .findFirst();
-    if (cascade.isEmpty()) {
-      return new Class<?>[0];
-    }
-    var conversions = new HashMap<Class<?>, Class<?>>();
-    for (var conversion : cascade.get().getGroupConversions()) {
-      conversions.put(conversion.getFrom(), conversion.getTo());
-    }
-    return Arrays.stream(groups)
-        .map(group -> conversions.getOrDefault(group, group))
-        .toArray(Class<?>[]::new);
-  }
-
-  // Springdoc caches a model by type. Keep validation settings local to this attribute.
-  private static ModelConverterContext valueContext(
-      Class<?>[] cascade, String role, Set<String> variants) {
-    // Swagger DEFAULT also applies ungrouped constraints to unrelated custom groups.
-    var strategy = GroupsValidationStrategy.NEVER_IF_NO_CONTEXT;
-    if (cascade.length == 0) {
-      strategy = GroupsValidationStrategy.NEVER;
-    } else if (Arrays.stream(cascade).anyMatch(Default.class::isAssignableFrom)) {
-      strategy = GroupsValidationStrategy.DEFAULT;
-    }
-    var config = new Configuration().openAPI31(true).groupsValidationStrategy(strategy);
-    var resolver =
-        new ModelResolver(Json31.mapper()) {
-          @Override
-          protected @Nullable String decorateModelName(
-              AnnotatedType type, @Nullable String originalName) {
-            var name = super.decorateModelName(type, originalName);
-            return name != null && variants.contains(name) ? "JsonApi." + name + "." + role : name;
-          }
-        };
-    resolver.setConfiguration(config);
-    var converters = new ArrayList<>(ModelConverters.getInstance(true).getConverters());
-    converters.replaceAll(
-        converter -> converter.getClass() == ModelResolver.class ? resolver : converter);
-    return new ModelConverterContextImpl(converters);
   }
 
   private static boolean hasPresenceMembers(Class<?> type) {

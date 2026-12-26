@@ -1,0 +1,166 @@
+package com.kazforge.jsonapi.spring.springdoc;
+
+import io.swagger.v3.core.converter.*;
+import io.swagger.v3.core.jackson.ModelResolver;
+import io.swagger.v3.core.util.Configuration.GroupsValidationStrategy;
+import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.oas.models.media.Schema;
+import jakarta.validation.Validator;
+import jakarta.validation.groups.Default;
+import jakarta.validation.metadata.CascadableDescriptor;
+import jakarta.validation.metadata.GroupConversionDescriptor;
+import jakarta.validation.metadata.PropertyDescriptor;
+import java.lang.annotation.Annotation;
+import java.util.*;
+import java.util.stream.Stream;
+import org.jspecify.annotations.Nullable;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.util.ClassUtil;
+
+/** Give Swagger the validation groups in effect at each property it resolves. */
+final class AttributeResolver extends ModelResolver {
+  private final Validator validator;
+  private final WireSchemas schemas;
+  private final Set<String> variants;
+
+  // Siblings can use the same DTO with different validation groups.
+  private final Map<String, Set<Class<?>>> groupsByName = new HashMap<>();
+  private Set<Class<?>> groups;
+  private @Nullable JavaType owner;
+
+  AttributeResolver(
+      Validator validator,
+      WireSchemas schemas,
+      Set<String> variants,
+      @Nullable PropertyDescriptor descriptor,
+      Class<?>[] groups) {
+    super(Json31.mapper());
+    openapi31(true);
+    this.validator = validator;
+    this.schemas = schemas;
+    this.variants = variants;
+    var incoming = new HashSet<Class<?>>();
+    for (var group : groups) {
+      incoming.addAll(inherited(group));
+    }
+    this.groups = childGroups(descriptor, incoming);
+  }
+
+  ModelConverterContext context() {
+    var converters = new ArrayList<>(ModelConverters.getInstance(true).getConverters());
+    converters.replaceAll(
+        converter -> converter.getClass() == ModelResolver.class ? this : converter);
+    return new ModelConverterContextImpl(converters);
+  }
+
+  @Override
+  public @Nullable Schema<?> resolve(
+      AnnotatedType type, ModelConverterContext context, Iterator<ModelConverter> next) {
+    // Swagger resolves child properties synchronously in this per-attribute context.
+    var parent = owner;
+    var incoming = groups;
+    try {
+      if (!groups.isEmpty()
+          && parent != null
+          && !parent.isContainerType()
+          && type.isSchemaProperty()) {
+        groups = childGroups(property(parent, type.getPropertyName()), incoming);
+      }
+      owner = objectMapper().constructType(type.getType());
+      return super.resolve(type, context, next);
+    } finally {
+      owner = parent;
+      groups = incoming;
+    }
+  }
+
+  private @Nullable PropertyDescriptor property(JavaType parent, String name) {
+    var bean = validator.getConstraintsForClass(parent.getRawClass());
+    return objectMapper()
+        ._serializationContext()
+        .introspectBeanDescription(parent)
+        .findProperties()
+        .stream()
+        .filter(property -> property.getName().equals(name))
+        .map(property -> bean.getConstraintsForProperty(property.getInternalName()))
+        .filter(Objects::nonNull)
+        .findFirst()
+        .orElse(null);
+  }
+
+  @Override
+  protected @Nullable String decorateModelName(AnnotatedType type, @Nullable String originalName) {
+    var name = super.decorateModelName(type, originalName);
+    if (name == null || name.isBlank()) {
+      return name;
+    }
+    var previous = groupsByName.putIfAbsent(name, groups);
+    if (variants.contains(name) || (previous != null && !previous.equals(groups))) {
+      return "JsonApi." + name + "." + schemas.attributeRole(roleGroups());
+    }
+    return name;
+  }
+
+  // Keep a selected group's name when it accounts for the entire set, including its parents.
+  private Class<?>[] roleGroups() {
+    for (var group : groups) {
+      if (groups.size() > 1 && groups.equals(Set.copyOf(inherited(group)))) {
+        return new Class<?>[] {group};
+      }
+    }
+    return groups.toArray(Class<?>[]::new);
+  }
+
+  @Override
+  protected GroupsValidationStrategy resolveGroupsValidationStrategy() {
+    if (groups.isEmpty()) {
+      return GroupsValidationStrategy.NEVER;
+    }
+    return groups.contains(Default.class)
+        ? GroupsValidationStrategy.DEFAULT
+        : GroupsValidationStrategy.NEVER_IF_NO_CONTEXT;
+  }
+
+  @Override
+  @SuppressWarnings("rawtypes")
+  protected Set<Class> resolveValidationInvocationGroups(Map<String, Annotation> annotations) {
+    return new HashSet<>(groups);
+  }
+
+  private static List<Class<?>> inherited(Class<?> group) {
+    return ClassUtil.findRawSuperTypes(group, Object.class, true);
+  }
+
+  private static Set<Class<?>> childGroups(
+      @Nullable PropertyDescriptor property, Set<Class<?>> groups) {
+    if (property == null || groups.isEmpty()) {
+      return Set.of();
+    }
+    int valueIndex = Map.class.isAssignableFrom(property.getElementClass()) ? 1 : 0;
+    var cascade =
+        Stream.<CascadableDescriptor>concat(
+                Stream.of(property),
+                property.getConstrainedContainerElementTypes().stream()
+                    .filter(element -> Objects.equals(element.getTypeArgumentIndex(), valueIndex)))
+            .filter(CascadableDescriptor::isCascaded)
+            .findFirst();
+    if (cascade.isEmpty()) {
+      return Set.of();
+    }
+    var conversions = cascade.get().getGroupConversions();
+    if (conversions.isEmpty()) {
+      return groups;
+    }
+    // Inherited groups enter the cascade separately. Only a converted target expands again.
+    var result = new HashSet<Class<?>>();
+    for (var group : groups) {
+      var target =
+          conversions.stream()
+              .filter(conversion -> conversion.getFrom() == group)
+              .map(GroupConversionDescriptor::getTo)
+              .findFirst();
+      result.addAll(target.map(AttributeResolver::inherited).orElseGet(() -> List.of(group)));
+    }
+    return result;
+  }
+}

@@ -220,6 +220,25 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void cascadesAndConvertsInheritedGroupsAtEachProperty() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"backup":{"email":"a"},
+        "contacts":{"unchecked":{},"checked":{"phone":"123"},"converted":{"email":"b"}}}}}
+        """;
+    checkPublish(body, 200);
+    checkPublish(body.replace("\"email\":\"a\"", "\"phone\":\"123\""), 400);
+    checkPublish(body.replace("\"email\":\"b\"", "\"phone\":\"123\""), 400);
+    checkPublish(body.replace("phone", "email"), 400);
+  }
+
+  private void checkPublish(String body, int status) throws Exception {
+    exchange("POST", "/contacts/publish", body, status);
+    checkPayload(
+        "/paths/~1contacts~1publish/post/requestBody", mapper.readTree(body), status == 200);
+  }
+
+  @Test
   void mapValuesInheritConstraintsFromTheirConvertedGroup() throws Exception {
     var body =
         """
