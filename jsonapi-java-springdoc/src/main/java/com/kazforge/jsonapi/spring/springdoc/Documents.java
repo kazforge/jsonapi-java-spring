@@ -51,8 +51,7 @@ record Documents(
     Validator validator,
     SpringDocConfigProperties config,
     GenericResponseService responseService,
-    Supplier<SchemaNames> names,
-    Supplier<Map<HandlerMethod, Set<String>>> pathVariables)
+    Supplier<SchemaNames> names)
     implements GlobalOperationComponentsCustomizer {
   private static final System.Logger LOGGER = System.getLogger(Documents.class.getName());
 
@@ -111,7 +110,7 @@ record Documents(
                         : input(schemas, endpoint, handler, method, body)));
       }
       protocolErrors(staged.getResponses(), schemas, endpoint, method, body != null);
-      parameters(staged, handler, schemas);
+      queryParameters(staged, handler, schemas);
       if (!schemas.notes.isEmpty()) {
         LOGGER.log(
             System.Logger.Level.DEBUG,
@@ -489,12 +488,12 @@ record Documents(
     return same(schema, original);
   }
 
-  private void parameters(Operation operation, HandlerMethod handler, WireSchemas schemas) {
+  private static void queryParameters(
+      Operation operation, HandlerMethod handler, WireSchemas schemas) {
     var parameters = new ArrayList<io.swagger.v3.oas.models.parameters.Parameter>();
     if (operation.getParameters() != null) {
       parameters.addAll(operation.getParameters());
     }
-    schemas.pathParameters(parameters, pathVariables.get().getOrDefault(handler, Set.of()));
     for (var parameter : handler.getMethodParameters()) {
       boolean query = parameter.hasParameterAnnotation(JsonApiQueryParams.class);
       if (!query && parameter.getParameterType() != JsonApiRequestContext.class) {

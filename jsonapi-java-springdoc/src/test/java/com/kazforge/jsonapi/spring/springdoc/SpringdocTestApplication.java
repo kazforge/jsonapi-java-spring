@@ -21,10 +21,14 @@ import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.*;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.examples.Example;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.PathParameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import jakarta.validation.groups.ConvertGroup;
@@ -376,6 +380,19 @@ class SpringdocTestApplication {
   }
 
   @Bean
+  OpenAPI deliveryParameters() {
+    var region = new PathParameter().name("region").schema(new IntegerSchema());
+    var alias = new io.swagger.v3.oas.models.parameters.Parameter().$ref("RegionId");
+    var reference = new io.swagger.v3.oas.models.parameters.Parameter().$ref("RegionAlias");
+    return new OpenAPI()
+        .components(
+            new Components().addParameters("RegionId", region).addParameters("RegionAlias", alias))
+        .path(
+            "/regions/{region}/shops/{shop}/deliveries/{id}",
+            new PathItem().addParametersItem(reference));
+  }
+
+  @Bean
   GroupedOpenApi publishing() {
     return GroupedOpenApi.builder()
         .group("publishing")
@@ -580,7 +597,13 @@ class SpringdocTestApplication {
       return input;
     }
 
-    @GetMapping({"/deliveries/{id}", "/shops/{shop}/deliveries/{id}"})
+    @GetMapping("/special/{id:\\}}")
+    @Operation(hidden = true)
+    Article special() {
+      return article("Special", null);
+    }
+
+    @GetMapping({"/deliveries/{id}", "/regions/{region}/shops/{shop}/deliveries/{id}"})
     Delivery delivery(@Parameter(description = "Delivery number") @PathVariable("id") String id) {
       var address = new Address();
       address.postalCode = 7;

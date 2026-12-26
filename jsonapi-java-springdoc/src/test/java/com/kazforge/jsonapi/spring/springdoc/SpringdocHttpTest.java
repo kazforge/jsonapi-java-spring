@@ -422,11 +422,16 @@ class SpringdocHttpTest {
     assertEquals(1, delivery.size());
     assertPathParameter(delivery.get(0), "id");
     assertEquals("Delivery number", delivery.at("/0/description").asString());
-    var nested = spec.at("/paths/~1shops~1{shop}~1deliveries~1{id}/get/parameters");
+    var route = spec.at("/paths/~1regions~1{region}~1shops~1{shop}~1deliveries~1{id}");
+    var alias = resolve(spec, route.at("/parameters/0"));
+    var region = resolve(spec, alias);
+    assertEquals("region", region.path("name").asString());
+    assertEquals("integer", region.at("/schema/type").asString());
+    var nested = route.at("/get/parameters");
     assertEquals(2, nested.size());
     assertEquals(delivery.get(0), nested.get(0));
     assertPathParameter(nested.get(1), "shop");
-    var response = exchange("GET", "/shops/west/deliveries/7", null, 200);
+    var response = exchange("GET", "/regions/42/shops/west/deliveries/7", null, 200);
     assertEquals("7", response.at("/data/id").asString());
   }
 
@@ -435,6 +440,14 @@ class SpringdocHttpTest {
     assertEquals("path", parameter.path("in").asString());
     assertTrue(parameter.path("required").asBoolean());
     assertEquals(mapper.createObjectNode().put("type", "string"), parameter.path("schema"));
+  }
+
+  @Test
+  void escapedBraceOutsideGroupDoesNotBreakProjection() throws Exception {
+    var response = exchange("GET", "/special/%7D", null, 200);
+    assertEquals("Special", response.at("/data/attributes/title").asString());
+    var group = exchange("GET", "/v3/api-docs/publishing", null, 200);
+    assertPathParameter(group.at("/paths/~1articles~1{id}/patch/parameters/0"), "id");
   }
 
   @Test
