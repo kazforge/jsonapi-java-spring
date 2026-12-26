@@ -11,6 +11,7 @@ import io.swagger.v3.core.converter.ModelConverters;
 import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.core.util.ModelCopy;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.media.Schema;
@@ -225,7 +226,8 @@ final class Scalars {
     if (source != null && simple && source.get$ref() == null) {
       return source;
     }
-    return resolveValue(attribute, override, source, descriptor);
+    var array = member == null ? null : member.getAnnotation(ArraySchema.class);
+    return resolveValue(attribute, array == null ? override : array, source, descriptor);
   }
 
   private Schema<?> resolveValue(
@@ -237,21 +239,40 @@ final class Scalars {
     if (override != null) {
       type.ctxAnnotations(new Annotation[] {override});
     }
+    var itemProperty = constrainedItems(attribute, descriptor);
     var variants = new HashSet<String>();
     // A changed child reference can also change its parent. Let Swagger rebuild references,
     // including cycles, only while another model needs a distinct name.
     Set<String> conflicts;
     do {
-      var context =
-          new AttributeResolver(validator, schemas, variants, descriptor, groups).context();
+      var resolver = new AttributeResolver(validator, schemas, variants, descriptor, groups);
+      var context = resolver.context();
       var value = context.resolve(type);
+      if (itemProperty != null && value.getItems() != null) {
+        resolver.applyItemConstraints(itemProperty, value);
+      }
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
-        return variants.isEmpty() && source != null ? source : value;
+        return variants.isEmpty() && source != null && itemProperty == null ? source : value;
       }
     } while (variants.addAll(conflicts));
     notes.add(attribute.name() + ": conflicting component requires an application schema");
     return new Schema<>();
+  }
+
+  private @Nullable BeanPropertyDefinition constrainedItems(
+      Attribute attribute, @Nullable PropertyDescriptor descriptor) {
+    var property = properties.get(attribute.logicalName());
+    if (property == null
+        || descriptor == null
+        || !property.getPrimaryType().isCollectionLikeType()
+        || replacesSchema(overrides.get(property.getName()))) {
+      return null;
+    }
+    return descriptor.getConstrainedContainerElementTypes().stream()
+            .anyMatch(ElementDescriptor::hasConstraints)
+        ? property
+        : null;
   }
 
   private Schema<?> codecSchema(

@@ -94,6 +94,8 @@ class SpringdocTestApplication {
   @JsonApiResource(type = "contacts")
   public record ContactDetails(
       @JsonApiId String id,
+      @JsonApiAttribute @ArraySchema(schema = @Schema(description = "Contact score"))
+          List<@Min(1) @Max(value = 10, groups = Create.class) Integer> scores,
       @JsonApiAttribute @Valid ContactList contacts,
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)

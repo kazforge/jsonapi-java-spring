@@ -200,6 +200,20 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void listItemsUseTheEndpointValidationGroup() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"scores":[0]}}}
+        """;
+    checkContactRequest(body, 200, 400);
+    checkContactRequest(body.replace("[0]", "[11]"), 400, 200);
+    var items =
+        payload("/paths/~1contacts/post/requestBody")
+            .at("/properties/attributes/properties/scores/items");
+    assertEquals("Contact score", items.path("description").asString());
+  }
+
+  @Test
   void nestedConstraintsUseTheEndpointValidationGroup() throws Exception {
     checkContact("contact", "phone", 200, 400);
     checkContact("contact", "email", 400, 200);
@@ -213,6 +227,10 @@ class SpringdocHttpTest {
         {"data":{"type":"contacts","id":"1","attributes":{"%s":{"%s":"123"}}}}
         """
             .formatted(property, field);
+    checkContactRequest(body, create, draft);
+  }
+
+  private void checkContactRequest(String body, int create, int draft) throws Exception {
     exchange("POST", "/contacts", body, create);
     exchange("POST", "/contacts/draft", body, draft);
     checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(body), create == 200);

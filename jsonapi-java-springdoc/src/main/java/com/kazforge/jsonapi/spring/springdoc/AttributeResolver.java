@@ -15,11 +15,13 @@ import java.util.*;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.databind.util.ClassUtil;
 
 /** Give Swagger the validation groups in effect at each property it resolves. */
 final class AttributeResolver extends ModelResolver {
   private final Validator validator;
+  private final @Nullable PropertyDescriptor attribute;
   private final WireSchemas schemas;
   private final Set<String> variants;
 
@@ -43,7 +45,8 @@ final class AttributeResolver extends ModelResolver {
     for (var group : groups) {
       incoming.addAll(inherited(group));
     }
-    this.groups = childGroups(descriptor, incoming);
+    this.attribute = descriptor;
+    this.groups = incoming;
   }
 
   ModelConverterContext context() {
@@ -60,10 +63,9 @@ final class AttributeResolver extends ModelResolver {
     var parent = owner;
     var incoming = groups;
     try {
-      if (!groups.isEmpty()
-          && parent != null
-          && !parent.isContainerType()
-          && type.isSchemaProperty()) {
+      if (parent == null) {
+        groups = childGroups(attribute, incoming);
+      } else if (!groups.isEmpty() && !parent.isContainerType() && type.isSchemaProperty()) {
         groups = childGroups(property(parent, type.getPropertyName()), incoming);
       }
       owner = objectMapper().constructType(type.getType());
@@ -72,6 +74,11 @@ final class AttributeResolver extends ModelResolver {
       owner = parent;
       groups = incoming;
     }
+  }
+
+  // Type-use constraints belong to the enclosing bean, independently of @Valid on the items.
+  void applyItemConstraints(BeanPropertyDefinition property, Schema<?> array) {
+    applyBeanValidatorAnnotations(property, array, new Annotation[0], null, false);
   }
 
   private @Nullable PropertyDescriptor property(JavaType parent, String name) {
