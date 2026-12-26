@@ -71,7 +71,9 @@ without changing the request or success schema. A dynamic `ResponseEntity` succe
 Use Swagger's `@Schema` on individual fields and `@Content` for a specific media type.
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
 custom serializers and Java-specific validation patterns. For final programmatic changes,
-use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups.
+use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups. Editing a shared
+component changes every operation that references it. To change one operation, replace its
+schema or point it to your own copy of the affected components.
 
 If resource mapping fails, Springdoc keeps its request and success schemas. Inferred error
 responses can still use JSON:API. Check `com.kazforge.jsonapi.spring.springdoc` logs for details.

@@ -201,19 +201,38 @@ class SpringdocHttpTest {
 
   @Test
   void nestedConstraintsUseTheEndpointValidationGroup() throws Exception {
-    var missingPhone =
+    checkContact("contact", "phone", 200, 400);
+    checkContact("contact", "email", 400, 200);
+    checkContact("backup", "phone", 400, 400);
+    checkContact("backup", "email", 200, 200);
+  }
+
+  private void checkContact(String property, String field, int create, int draft) throws Exception {
+    var body =
         """
-        {"data":{"type":"contacts","id":"1","attributes":{"contact":{}}}}
-        """;
-    var document = mapper.readTree(missingPhone);
-    exchange("POST", "/contacts", missingPhone, 400);
-    checkPayload("/paths/~1contacts/post/requestBody", document, false);
-    exchange("POST", "/contacts/draft", missingPhone, 200);
-    checkPayload("/paths/~1contacts~1draft/post/requestBody", document, true);
+        {"data":{"type":"contacts","id":"1","attributes":{"%s":{"%s":"123"}}}}
+        """
+            .formatted(property, field);
+    exchange("POST", "/contacts", body, create);
+    exchange("POST", "/contacts/draft", body, draft);
+    checkPayload("/paths/~1contacts/post/requestBody", mapper.readTree(body), create == 200);
+    checkPayload("/paths/~1contacts~1draft/post/requestBody", mapper.readTree(body), draft == 200);
   }
 
   @Test
-  void nestedAttributeValuesShareTheSameSchemaAcrossOperations() throws Exception {
+  void nonCascadedAddressesDoNotEnforceTheDestinationMinimum() throws Exception {
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":7},
+         "stops":[{"post-code":0}],"alternatives":{"home":{"post-code":0}}}}}
+        """;
+    var created = exchange("POST", "/deliveries", body, 200);
+    checkPayload("/paths/~1deliveries/post/responses/200", created, true);
+    checkPayload("/paths/~1deliveries/post/requestBody", mapper.readTree(body), true);
+  }
+
+  @Test
+  void reusesNestedSchemasForEquivalentValidation() throws Exception {
     var single = "/paths/~1deliveries~1{id}/get/responses/200";
     var post = "/paths/~1deliveries/post";
     var patch = "/paths/~1deliveries~1{id}/patch";
@@ -223,10 +242,11 @@ class SpringdocHttpTest {
     assertEquals(address, attrs.at("/stops/items/$ref"));
     assertEquals(address, attrs.at("/alternatives/additionalProperties/$ref"));
     var createAttrs = payload(post + "/requestBody").at("/properties/attributes/properties");
-    assertEquals(address, createAttrs.at("/destination/$ref"));
+    assertEquals(address, createAttrs.at("/stops/items/$ref"));
+    assertNotEquals(address, createAttrs.at("/destination/$ref"));
     assertEquals(2, createAttrs.at("/alternatives/maxProperties").asInt());
     assertEquals(address, createAttrs.at("/alternatives/additionalProperties/$ref"));
-    var addressSchema = resolve(spec, attrs.get("destination"));
+    var addressSchema = resolve(spec, createAttrs.get("destination"));
     assertEquals(1, addressSchema.at("/properties/post-code/minimum").asInt());
     assertTrue(addressSchema.at("/properties/region/$ref").isString());
     assertTrue(addressSchema.at("/properties/instructions/writeOnly").asBoolean());
@@ -706,6 +726,12 @@ class SpringdocHttpTest {
   void unrelatedComponentsDoNotOverrideProjectedSchemas() throws Exception {
     var group = exchange("GET", "/v3/api-docs/reserved", null, 200);
     validateOpenApi(group);
+    var contact = data(group, group.at("/paths/~1contacts/post/requestBody"));
+    assertEquals(
+        "#/components/schemas/Contact",
+        contact.at("/properties/attributes/properties/preferred/$ref").asString());
+    assertEquals(
+        "Application contact", group.at("/components/schemas/Contact/description").asString());
     assertEquals(1, group.at("/components/schemas/Article/properties/title/maxLength").asInt());
     var operation = group.at("/paths/~1component-collision/get");
     assertEquals(

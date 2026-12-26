@@ -27,6 +27,8 @@ import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
+import jakarta.validation.groups.ConvertGroup;
+import jakarta.validation.groups.Default;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
@@ -79,10 +81,15 @@ class SpringdocTestApplication {
       @JsonApiRelationship ResourceReference<Person, UUID> author,
       @JsonApiRelationship List<ResourceReference<Person, UUID>> reviewers) {}
 
-  public record Contact(@NotNull(groups = Create.class) String phone) {}
+  public record Contact(@NotNull(groups = Create.class) String phone, @NotNull String email) {}
 
   @JsonApiResource(type = "contacts")
-  public record ContactDetails(@JsonApiId String id, @JsonApiAttribute @Valid Contact contact) {}
+  public record ContactDetails(
+      @JsonApiId String id,
+      @JsonApiAttribute @Valid Contact contact,
+      @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
+          Contact backup,
+      @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred) {}
 
   public record Region(String code) {}
 
@@ -349,7 +356,7 @@ class SpringdocTestApplication {
   GroupedOpenApi reservedErrorComponent() {
     return GroupedOpenApi.builder()
         .group("reserved")
-        .pathsToMatch("/component-collision")
+        .pathsToMatch("/component-collision", "/contacts")
         .addOperationCustomizer(new ReservedErrorSchema())
         .build();
   }
@@ -480,6 +487,7 @@ class SpringdocTestApplication {
           "Article", new ObjectSchema().addProperty("title", new StringSchema().maxLength(1)));
       components.addSchemas(
           "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
+      components.addSchemas("Contact", new ObjectSchema().description("Application contact"));
       // Keep both unrelated schemas reachable when Springdoc prunes unused components.
       operation
           .getResponses()

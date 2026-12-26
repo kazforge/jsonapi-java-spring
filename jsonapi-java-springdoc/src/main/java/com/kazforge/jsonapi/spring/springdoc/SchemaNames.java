@@ -6,8 +6,6 @@ import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.jackson3.Jackson3JsonApi;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Linkage;
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -49,14 +47,9 @@ record SchemaNames(Set<Class<?>> shortNames) {
     if (type.resolve() == ResponseEntity.class) {
       type = type.getGeneric(0);
     }
-    if (type.resolve() == JsonApiResponse.class
-        || type.resolve() == JsonApiNullableResponse.class) {
-      type = type.getGeneric(0);
-    }
-    if (type.as(Iterable.class) != ResolvableType.NONE) {
-      type = type.as(Iterable.class).getGeneric(0);
-    }
-    return type.toClass();
+    var body = WireSchemas.isEnvelope(type) ? type.getGeneric(0) : type;
+    var collection = body.as(Iterable.class);
+    return collection == ResolvableType.NONE ? body.toClass() : collection.getGeneric(0).toClass();
   }
 
   private static void addWriteModels(
@@ -83,7 +76,15 @@ record SchemaNames(Set<Class<?>> shortNames) {
     }
   }
 
-  String typeName(Class<?> type) {
+  String groups(Class<?>[] groups) {
+    return Arrays.stream(groups)
+        .map(this::typeName)
+        .distinct()
+        .sorted()
+        .collect(Collectors.joining("-"));
+  }
+
+  private String typeName(Class<?> type) {
     if (shortNames.contains(type)) {
       return type.getSimpleName();
     }

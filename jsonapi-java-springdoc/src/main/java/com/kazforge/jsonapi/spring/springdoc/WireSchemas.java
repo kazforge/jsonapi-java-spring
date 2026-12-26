@@ -14,7 +14,7 @@ import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
 import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.document.*;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
-import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.core.converter.ModelConverterContext;
 import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.media.Schema;
@@ -25,13 +25,11 @@ import jakarta.validation.Validator;
 import java.lang.reflect.Type;
 import java.util.*;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.ResolvableType;
 import org.springframework.web.bind.annotation.BindParam;
-import tools.jackson.databind.JsonNode;
 
 /** A per-operation projection. All nodes we modify are owned by this operation. */
 final class WireSchemas {
@@ -132,55 +130,39 @@ final class WireSchemas {
     }
   }
 
-  // Swagger resolution also returns unrelated cached models. Publish just this property's refs.
-  private Schema<?> stageAttribute(Schema<?> property, Components local) {
-    var definitions = local.getSchemas();
-    if (definitions == null) {
-      return property;
-    }
-    property = inlineConflictingAttribute(property, local);
-    var pending = new ArrayDeque<Schema<?>>();
-    var seen = new HashSet<String>();
-    pending.add(property);
-    while (!pending.isEmpty()) {
-      for (var name : referencedComponents(pending.remove())) {
-        var nested = definitions.get(name);
-        if (nested == null || !seen.add(name)) {
-          continue;
-        }
-        if (hasComponentConflict(name, nested)) {
-          throw new UnsupportedOperationException("Conflicting attribute component: " + name);
-        }
-        additions.addSchemas(name, nested);
-        pending.add(nested);
+  // The isolated converter context contains only the definitions for this attribute.
+  void stageAttribute(
+      Schema<?> property,
+      ModelConverterContext context,
+      ModelConverterContext nativeModels,
+      Class<?>[] groups) {
+    var target = valueSchema(property);
+    for (var entry : context.getDefinedModels().entrySet()) {
+      var name = entry.getKey();
+      var schema = entry.getValue();
+      var original = nativeModels.getDefinedModels().get(name);
+      if (!hasComponentConflict(name, schema) && (original == null || original.equals(schema))) {
+        additions.addSchemas(name, schema);
+        continue;
       }
+      if (!(SCHEMA_REF + name).equals(target.get$ref())) {
+        throw new UnsupportedOperationException("Conflicting nested component: " + name);
+      }
+      var role = groups.length == 0 ? "Unvalidated" : "Group-" + names.groups(groups);
+      var variant = "JsonApi." + name + "." + role;
+      if (hasComponentConflict(variant, schema)) {
+        throw new UnsupportedOperationException("Conflicting attribute component: " + variant);
+      }
+      target.set$ref(SCHEMA_REF + variant);
+      additions.addSchemas(variant, schema);
     }
-    return property;
   }
 
-  private static List<String> referencedComponents(Schema<?> schema) {
-    return Json31.mapper().valueToTree(schema).findValues("$ref").stream()
-        .map(JsonNode::asString)
-        .filter(path -> path.startsWith(SCHEMA_REF))
-        .map(path -> path.substring(SCHEMA_REF.length()))
-        .toList();
-  }
-
-  private Schema<?> inlineConflictingAttribute(Schema<?> property, Components local) {
-    var reference = property.get$ref();
-    if (reference == null || !reference.startsWith(SCHEMA_REF)) {
-      return property;
+  private static Schema<?> valueSchema(Schema<?> property) {
+    if (property.getAdditionalProperties() instanceof Schema<?> value) {
+      return value;
     }
-    var name = reference.substring(SCHEMA_REF.length());
-    var definition = local.getSchemas().get(name);
-    if (definition == null || !hasComponentConflict(name, definition)) {
-      return property;
-    }
-    // Preserve the property's annotations while substituting its actual value shape.
-    var inline = ModelCopy.deepCopy(property);
-    inline.set$ref(null);
-    inline.addAllOfItem(definition);
-    return inline;
+    return property.getItems() == null ? property : property.getItems();
   }
 
   private boolean hasComponentConflict(String name, Schema<?> schema) {
@@ -217,21 +199,21 @@ final class WireSchemas {
     if (description.use() == CREATE_READ && !allowId) {
       name += ".ServerId";
     }
-    var groups =
-        Arrays.stream(Scalars.validationGroups(input))
-            .map(names::typeName)
-            .distinct()
-            .sorted()
-            .collect(Collectors.joining("-"));
+    var groups = names.groups(Scalars.validationGroups(input));
     if (!groups.isEmpty()) {
       name += ".Group-" + groups;
     }
     return named(name + "Document", document(named(name + "Resource", resource.schema())));
   }
 
+  static boolean isEnvelope(ResolvableType type) {
+    return type.resolve() == JsonApiNullableResponse.class
+        || type.resolve() == JsonApiResponse.class;
+  }
+
   Schema<Object> response(ResolvableType type) {
     boolean nullable = type.resolve() == JsonApiNullableResponse.class;
-    boolean envelope = nullable || type.resolve() == JsonApiResponse.class;
+    boolean envelope = isEnvelope(type);
     if (envelope) {
       type = type.getGeneric(0);
     }
@@ -267,9 +249,7 @@ final class WireSchemas {
   }
 
   private Schema<Object> named(String name, Schema<Object> schema) {
-    if (!COMPONENT_KEY.matcher(name).matches()
-        || conflicts(components, name, schema)
-        || conflicts(additions, name, schema)) {
+    if (!COMPONENT_KEY.matcher(name).matches() || hasComponentConflict(name, schema)) {
       // Keep the wire schema inline if the name is not an OpenAPI key or belongs to the app.
       return schema;
     }
@@ -336,10 +316,10 @@ final class WireSchemas {
     if (!create) {
       result.addRequiredItem("id");
     }
-    var properties = new Scalars(model, input, validator, notes);
+    var properties = new Scalars(model, input, validator, this);
     var attributes = typedSchema(OBJECT_TYPE);
     for (var attribute : description.attributes()) {
-      properties.addAttribute(attributes, attribute, this::stageAttribute);
+      properties.addAttribute(attributes, attribute);
     }
     if (attributes.getRequired() != null) {
       result.addRequiredItem("attributes");
