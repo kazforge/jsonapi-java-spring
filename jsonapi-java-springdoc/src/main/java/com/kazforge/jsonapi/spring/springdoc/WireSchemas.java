@@ -19,6 +19,7 @@ import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.PathParameter;
 import io.swagger.v3.oas.models.parameters.QueryParameter;
 import jakarta.validation.Valid;
 import jakarta.validation.Validator;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.BindParam;
 final class WireSchemas {
   private static final String OBJECT_TYPE = "object";
   private static final String STRING_TYPE = "string";
+  private static final String PARAMETER_REF = "#/components/parameters/";
   private static final String SCHEMA_REF = "#/components/schemas/";
   private static final Schema<?> ERROR_DOCUMENT = errorDocument();
   private static final Pattern COMPONENT_KEY = Pattern.compile("[a-zA-Z0-9._-]+");
@@ -79,6 +81,24 @@ final class WireSchemas {
         .orElseThrow(() ->
             new UnsupportedOperationException(
                 "No resolved " + use + " mapping for " + model.getSimpleName()));
+  }
+
+  void pathParameters(List<Parameter> parameters, Set<String> variables) {
+    var missing = new LinkedHashSet<>(variables);
+    var definitions = components.getParameters();
+    for (var declared : parameters) {
+      var parameter = declared;
+      var reference = declared.get$ref();
+      if (definitions != null && reference != null && reference.startsWith(PARAMETER_REF)) {
+        parameter = definitions.getOrDefault(reference.substring(PARAMETER_REF.length()), declared);
+      }
+      if ("path".equals(parameter.getIn())) {
+        missing.remove(parameter.getName());
+      }
+    }
+    for (var name : missing) {
+      parameters.add(new PathParameter().name(name).schema(typedSchema(STRING_TYPE)));
+    }
   }
 
   void query(List<Parameter> parameters, MethodParameter input, Set<String> hiddenNames) {

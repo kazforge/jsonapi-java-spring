@@ -173,6 +173,9 @@ class SpringdocHttpTest {
     assertEquals(
         spec.at("/paths/~1articles~1{id}/patch/requestBody"),
         group.at("/paths/~1articles~1{id}/patch/requestBody"));
+    assertEquals(
+        spec.at("/paths/~1articles~1{id}/patch/parameters"),
+        group.at("/paths/~1articles~1{id}/patch/parameters"));
     assertFalse(group.at("/paths/~1ordinary").isMissingNode());
     assertTrue(group.at("/paths/~1notes").isMissingNode());
   }
@@ -408,6 +411,33 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void pathParameters() throws Exception {
+    for (var resource : List.of("articles", "books", "titles", "authors")) {
+      var parameters = spec.at("/paths/~1" + resource + "~1{id}/patch/parameters");
+      assertEquals(1, parameters.size(), resource);
+      assertPathParameter(parameters.get(0), "id");
+    }
+
+    var delivery = spec.at("/paths/~1deliveries~1{id}/get/parameters");
+    assertEquals(1, delivery.size());
+    assertPathParameter(delivery.get(0), "id");
+    assertEquals("Delivery number", delivery.at("/0/description").asString());
+    var nested = spec.at("/paths/~1shops~1{shop}~1deliveries~1{id}/get/parameters");
+    assertEquals(2, nested.size());
+    assertEquals(delivery.get(0), nested.get(0));
+    assertPathParameter(nested.get(1), "shop");
+    var response = exchange("GET", "/shops/west/deliveries/7", null, 200);
+    assertEquals("7", response.at("/data/id").asString());
+  }
+
+  private void assertPathParameter(JsonNode parameter, String name) {
+    assertEquals(name, parameter.path("name").asString());
+    assertEquals("path", parameter.path("in").asString());
+    assertTrue(parameter.path("required").asBoolean());
+    assertEquals(mapper.createObjectNode().put("type", "string"), parameter.path("schema"));
+  }
+
+  @Test
   void patch() throws Exception {
     var patch = spec.at("/paths/~1articles~1{id}/patch");
     assertEquals("Edit an article", patch.path("description").asString());
@@ -500,6 +530,7 @@ class SpringdocHttpTest {
     var flat = exchange("GET", "/ordinary", null, 200);
     assertEquals("News", flat.path("title").asString());
     assertFalse(flat.has("data"));
+    assertFalse(spec.at("/paths/~1ordinary/get").has("parameters"));
     assertTrue(spec.at("/components/schemas/Article/properties/title").isObject());
     assertFalse(spec.at("/components/schemas/Article/properties").has("attributes"));
     assertEquals(
