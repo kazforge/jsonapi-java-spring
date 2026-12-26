@@ -6,6 +6,12 @@ import com.kazforge.jsonapi.api.JsonApi;
 import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.dialect.Dialects;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.PathParameter;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
@@ -20,14 +26,16 @@ import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
-    classes = SpringdocTestApplication.class,
+    classes = {SpringdocTestApplication.class, SpringdocHttpTest.PathOverrides.class},
     properties = "logging.level.com.kazforge.jsonapi.spring.springdoc=DEBUG",
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ExtendWith(OutputCaptureExtension.class)
@@ -408,6 +416,24 @@ class SpringdocHttpTest {
         "/articles",
         "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
         403);
+  }
+
+  @TestConfiguration(proxyBeanMethods = false)
+  static class PathOverrides {
+    @Bean
+    OpenAPI deliveryParameters() {
+      var region = new PathParameter().name("region").schema(new IntegerSchema());
+      var alias = new Parameter().$ref("RegionId");
+      var reference = new Parameter().$ref("RegionAlias");
+      return new OpenAPI()
+          .components(
+              new Components()
+                  .addParameters("RegionId", region)
+                  .addParameters("RegionAlias", alias))
+          .path(
+              "/regions/{region}/shops/{shop}/deliveries/{id}",
+              new PathItem().addParametersItem(reference));
+    }
   }
 
   @Test
