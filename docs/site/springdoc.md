@@ -56,7 +56,7 @@ Only simple ASCII literals and character classes are inferred from `@Pattern`.
 
 [Typed queries](queries-and-representation.md#typed-query-parameter-binding) use the
 `@BindParam` names on your `@JsonApiQueryParams` constructor. Lists use repeated keys.
-A raw `JsonApiQuery` adds no parameters. Pagination metadata and links stay generic.
+A raw `JsonApiQuery` adds no parameters. Pagination metadata and link names are application-defined.
 The schema for `included` follows visible relationships allowed by the configured `JsonApi`
 runtime. `@Schema(hidden = true)` leaves MVC binding unchanged. PATCH schemas reject hidden
 members along with other undocumented fields.
@@ -70,10 +70,9 @@ without changing the request or success schema. A dynamic `ResponseEntity` succe
 
 Use Swagger's `@Schema` on individual fields and `@Content` for a specific media type.
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
-custom serializers and Java-specific validation patterns. For final programmatic changes,
-use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups. Editing a shared
-component changes every operation that references it. To change one operation, replace its
-schema or point it to your own copy of the affected components.
+custom serializers and Java-specific validation patterns. Use Springdoc’s `OpenApiCustomizer` to
+add link constraints to one operation or `GlobalOpenApiCustomizer` to apply changes across
+all groups. Editing a shared component changes every operation that references it.
 
 If a nested component name still conflicts after Springdoc tries a validation-specific name,
 the attribute stays generic. Supply an explicit `@Schema` for that attribute.

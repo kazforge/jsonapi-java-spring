@@ -559,6 +559,12 @@ class SpringdocHttpTest {
     var response = exchange("GET", "/articles", null, 200);
     checkPayload("/paths/~1articles/get/responses/200", response, true);
     assertEquals(1, response.at("/meta/total").asInt());
+    assertEquals("/articles", response.at("/links/self").asString());
+    assertTrue(response.at("/links/prev").isNull());
+    assertEquals("/articles/42", response.at("/data/0/links/self").asString());
+    assertEquals(
+        "/articles/42/author",
+        response.at("/data/0/relationships/author/links/related/href").asString());
     assertEquals("people", response.at("/data/0/relationships/author/data/type").asString());
     var list = payload("/paths/~1articles/get/responses/200");
     assertEquals("array", list.path("type").asString());
@@ -575,6 +581,49 @@ class SpringdocHttpTest {
     assertEquals(
         "#/components/schemas/Article",
         spec.at("/paths/~1ordinary/get/responses/200/content/*~1*/schema/$ref").asString());
+  }
+
+  @Test
+  void linkValuesFollowTheWireFormat() {
+    var path = "/paths/~1articles/get/responses/200";
+    var document = resolve(spec, jsonApi(spec.at(path)).path("schema"));
+    var links = document.at("/properties/links");
+    var article = resolve(spec, payload(path).path("items"));
+    assertEquals(links, article.at("/properties/links"));
+    assertEquals(links, article.at("/properties/relationships/properties/author/properties/links"));
+    assertEquals("uri-reference", links.at("/additionalProperties/oneOf/0/format").asString());
+    var object = resolve(spec, links.at("/additionalProperties/oneOf/1"));
+    assertEquals("uri-reference", object.at("/properties/href/format").asString());
+    checkPayload(
+        path,
+        mapper.readTree(
+            """
+            {"data":[],"links":{"alternate":"./feed","ext:more":{"href":"?more","describedby":"/docs"}}}
+            """),
+        true);
+    for (String invalid :
+        List.of("42", "{}", "{\"href\":null}", "{\"href\":\"/x\",\"describedby\":{}}")) {
+      checkPayload(
+          path, mapper.readTree("{\"data\":[],\"links\":{\"self\":" + invalid + "}}"), false);
+    }
+  }
+
+  @Test
+  void paginationOnlyConstrainsTheSelectedOperation() throws Exception {
+    var path = "/paths/~1paged/get/responses/200";
+    var paged = jsonApi(spec.at(path)).path("schema");
+    var generic = jsonApi(spec.at("/paths/~1articles/get/responses/200")).path("schema");
+    assertTrue(generic.has("$ref"));
+    assertEquals(generic, paged.at("/allOf/0"));
+    var links = paged.at("/properties/links");
+    assertEquals(
+        Set.of("self", "first", "last", "prev", "next"), links.path("properties").propertyNames());
+    assertEquals(mapper.readTree("[\"first\",\"last\",\"self\"]"), links.path("required"));
+    var first = exchange("GET", "/paged", null, 200);
+    var last = exchange("GET", first.at("/links/next").asString(), null, 200);
+    checkPayload(path, first, true);
+    checkPayload(path, last, true);
+    checkPayload(path, exchange("GET", "/articles", null, 200), false);
   }
 
   @Test
@@ -678,7 +727,16 @@ class SpringdocHttpTest {
     assertFalse(spec.at("/paths/~1denied/get/responses").has("200"));
     assertFalse(spec.at("/paths/~1unavailable/get/responses").has("503"));
     assertEquals(1, spec.at("/paths/~1ordinary/get/responses").size());
-    assertEquals("PRIVATE", exchange("GET", "/denied", null, 403).at("/errors/0/code").asString());
+    var denied = exchange("GET", "/denied", null, 403);
+    checkPayload("/paths/~1denied/get/responses/403", denied, true);
+    assertEquals("PRIVATE", denied.at("/errors/0/code").asString());
+    assertEquals("/denied", denied.at("/links/self").asString());
+    assertEquals("/schema", denied.at("/errors/0/links/about/describedby/href").asString());
+    assertEquals("en", denied.at("/errors/0/links/about/hreflang/0").asString());
+    var links = errors.at("/properties/links");
+    assertEquals(links, item.path("links"));
+    assertEquals(
+        links, spec.at("/components/schemas/JsonApi.Article.ResponseResource/properties/links"));
     exchange("GET", "/unavailable", null, 503);
     exchange("GET", "/author", null, 406);
     exchange("POST", "/articles", "{}", 415);
@@ -896,6 +954,12 @@ class SpringdocHttpTest {
     assertNotEquals("#/components/schemas/JsonApi.ErrorDocument", ref);
     var name = ref.substring("#/components/schemas/".length());
     assertTrue(group.at("/components/schemas/" + name + "/properties/errors").isObject());
+    var link =
+        group.at("/components/schemas/" + name + "/properties/links/additionalProperties/oneOf/1");
+    var linkRef = link.path("$ref");
+    assertTrue(linkRef.isString() && !linkRef.asString().isBlank());
+    assertNotEquals("#/components/schemas/JsonApi.LinkObject", linkRef.asString());
+    assertEquals(linkRef, resolve(group, link).at("/properties/describedby/oneOf/1/$ref"));
   }
 
   @Test

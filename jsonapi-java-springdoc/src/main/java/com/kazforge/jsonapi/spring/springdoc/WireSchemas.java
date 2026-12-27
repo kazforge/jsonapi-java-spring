@@ -15,7 +15,6 @@ import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.document.*;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
 import io.swagger.v3.core.converter.ModelConverterContext;
-import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.parameters.Parameter;
@@ -24,6 +23,7 @@ import jakarta.validation.Valid;
 import jakarta.validation.Validator;
 import java.lang.reflect.Type;
 import java.util.*;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
@@ -36,7 +36,6 @@ final class WireSchemas {
   private static final String OBJECT_TYPE = "object";
   private static final String STRING_TYPE = "string";
   private static final String SCHEMA_REF = "#/components/schemas/";
-  private static final Schema<?> ERROR_DOCUMENT = errorDocument();
   private static final Pattern COMPONENT_KEY = Pattern.compile("[a-zA-Z0-9._-]+");
 
   final Set<String> notes = new LinkedHashSet<>();
@@ -46,6 +45,7 @@ final class WireSchemas {
   private final Components components;
   private final Components additions = new Components();
   private @Nullable String errorName;
+  private @Nullable String linkObjectName;
 
   WireSchemas(JsonApi runtime, Validator validator, Components components, SchemaNames names) {
     this.runtime = runtime;
@@ -314,7 +314,10 @@ final class WireSchemas {
         description.relationships().stream()
             .filter(link -> properties.visible(link.name()))
             .toList();
-    var relationships = projectRelationships(visible, properties, patch);
+    if (description.use() == RESOURCE_WRITE) {
+      result.addProperty(LINKS, links());
+    }
+    var relationships = projectRelationships(visible, properties, description.use());
     if (relationships.getRequired() != null) {
       result.addRequiredItem("relationships");
     }
@@ -332,10 +335,10 @@ final class WireSchemas {
     return new Resource(result, visible);
   }
 
-  private static Schema<Object> projectRelationships(
-      List<Linkage> links, Scalars properties, boolean patch) {
+  private Schema<Object> projectRelationships(List<Linkage> linkages, Scalars properties, Use use) {
+    boolean patch = use == TYPED_PATCH;
     var relationships = typedSchema(OBJECT_TYPE);
-    for (var relationship : links) {
+    for (var relationship : linkages) {
       var constraints = properties.linkageConstraints(relationship, patch);
       boolean nonNull = Scalars.isNonNull(constraints);
       if (!patch && properties.required(relationship.name(), nonNull)) {
@@ -349,7 +352,9 @@ final class WireSchemas {
         properties.applyLinkageBounds(data, constraints, relationship.name());
       }
       var rel = dataObject(data);
-      if (patch) {
+      if (use == RESOURCE_WRITE) {
+        rel.addProperty(LINKS, links());
+      } else if (patch) {
         rel.setNot(new Schema<>().required(List.of("meta")));
       }
       relationships.addProperty(relationship.name(), rel);
@@ -358,23 +363,23 @@ final class WireSchemas {
   }
 
   Schema<Object> errors() {
-    if (errorName != null) {
-      return ref(errorName);
+    if (errorName == null) {
+      errorName = sharedComponent("JsonApi.ErrorDocument", name -> errorDocument());
     }
-    var shared = components.getSchemas();
-    String name = "JsonApi.ErrorDocument";
+    return ref(errorName);
+  }
+
+  // Recursive references must use the final name if the application reserved the default.
+  private String sharedComponent(String base, Function<String, Schema<?>> definition) {
+    String name = base;
     int suffix = 2;
-    while (shared != null && shared.containsKey(name)) {
-      if (ERROR_DOCUMENT.equals(shared.get(name))) {
-        break;
-      }
-      name = "JsonApi.ErrorDocument" + suffix++;
+    var schema = definition.apply(name);
+    while (hasComponentConflict(name, schema)) {
+      name = base + suffix++;
+      schema = definition.apply(name);
     }
-    if (shared == null || !shared.containsKey(name)) {
-      additions.addSchemas(name, ModelCopy.deepCopy(ERROR_DOCUMENT));
-    }
-    errorName = name;
-    return ref(name);
+    additions.addSchemas(name, schema);
+    return name;
   }
 
   private static Schema<Object> ref(String name) {
@@ -384,7 +389,7 @@ final class WireSchemas {
   }
 
   // Core flattens additional members and envelope values when writing ErrorObject.
-  private static Schema<?> errorDocument() {
+  private Schema<?> errorDocument() {
     var source = typedSchema(OBJECT_TYPE);
     for (String key : List.of("pointer", "parameter", "header")) {
       source.addProperty(key, typedSchema(STRING_TYPE));
@@ -413,10 +418,39 @@ final class WireSchemas {
     return result;
   }
 
-  private static Schema<?> links() {
+  private Schema<?> links() {
+    if (linkObjectName == null) {
+      linkObjectName = sharedComponent("JsonApi.LinkObject", WireSchemas::linkObject);
+    }
+    var value = nonNullLink(linkObjectName);
+    value.addOneOfItem(typedSchema("null"));
     var links = typedSchema(OBJECT_TYPE);
-    links.setAdditionalProperties(typedSchema(STRING_TYPE, OBJECT_TYPE, "null"));
+    links.addPatternProperty("^@", new Schema<>());
+    links.setAdditionalProperties(value);
     return links;
+  }
+
+  private static Schema<Object> nonNullLink(String objectName) {
+    var link = new Schema<>();
+    link.addOneOfItem(uriReference());
+    link.addOneOfItem(ref(objectName));
+    return link;
+  }
+
+  private static Schema<?> linkObject(String name) {
+    var object = typedSchema(OBJECT_TYPE);
+    object.addProperty("href", uriReference()).addRequiredItem("href");
+    object.addProperty("rel", typedSchema(STRING_TYPE));
+    object.addProperty("describedby", nonNullLink(name));
+    object.addProperty("title", typedSchema(STRING_TYPE));
+    object.addProperty("type", typedSchema(STRING_TYPE));
+    object.addProperty("hreflang", array(typedSchema(STRING_TYPE)));
+    object.addProperty("meta", typedSchema(OBJECT_TYPE));
+    return object;
+  }
+
+  private static Schema<?> uriReference() {
+    return typedSchema(STRING_TYPE).format("uri-reference");
   }
 
   Schema<Object> linkage(Type type) {
