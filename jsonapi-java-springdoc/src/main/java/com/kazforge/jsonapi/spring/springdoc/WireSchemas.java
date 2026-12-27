@@ -99,17 +99,7 @@ final class WireSchemas {
           fields == null
               ? new MethodParameter(constructor, i)
               : MethodParameter.forFieldAwareConstructor(constructor, i, fields[i].getName());
-      if (binding.getParameterType() == JsonApiQuery.class) {
-        addSort(binding);
-        continue;
-      }
-      var key = binding.getParameterAnnotation(BindParam.class);
-      if (key == null) {
-        continue;
-      }
-      var parameter =
-          queryParameter(
-              parameters, key.value(), hiddenNames.contains(key.value()) || hidden(binding));
+      var parameter = boundQueryParameter(parameters, binding, hiddenNames);
       if (parameter == null) {
         continue;
       }
@@ -119,6 +109,20 @@ final class WireSchemas {
       Scalars.query(parameter, binding, property, local, notes);
       local.getSchemas().forEach((name, schema) -> queryComponent(parameter, name, schema));
     }
+  }
+
+  private @Nullable Parameter boundQueryParameter(
+      List<Parameter> parameters, MethodParameter binding, Set<String> hiddenNames) {
+    if (binding.getParameterType() == JsonApiQuery.class) {
+      addSort(binding);
+      return null;
+    }
+    var key = binding.getParameterAnnotation(BindParam.class);
+    if (key == null) {
+      return null;
+    }
+    return queryParameter(
+        parameters, key.value(), hiddenNames.contains(key.value()) || hidden(binding));
   }
 
   void addSort(MethodParameter input) {

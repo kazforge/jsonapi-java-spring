@@ -90,19 +90,16 @@ record Documents(
       var staged = ModelCopy.deepCopy(operation);
       var schemas = new WireSchemas(runtime, validator, components, names.get());
       var attributes = mediaTypes(handler);
-      try {
-        responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
-      } catch (UnsupportedOperationException ex) {
-        if (errorBodies) {
-          throw ex;
-        }
+      var unsupportedReason =
+          projectResponses(
+              staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      if (unsupportedReason != null) {
         // A missing writer description doesn't invalidate the handler's explicit query bindings.
         var fallback = ModelCopy.deepCopy(operation);
         var queries = new WireSchemas(runtime, validator, components, names.get());
         queryParameters(fallback, handler, queries);
         queries.publish();
-        return skip(
-            fallback, handler, Objects.requireNonNullElse(ex.getMessage(), "Unsupported response"));
+        return skip(fallback, handler, unsupportedReason);
       }
       if (errorBodies) {
         schemas.publish();
@@ -229,6 +226,24 @@ record Documents(
 
   private static boolean errorStatus(String code) {
     return code.startsWith("4") || code.startsWith("5");
+  }
+
+  private @Nullable String projectResponses(
+      ApiResponses target,
+      HandlerMethod handler,
+      WireSchemas schemas,
+      boolean linkage,
+      MethodAttributes attributes,
+      boolean errorBodies) {
+    try {
+      responses(target, handler, schemas, linkage, attributes, errorBodies);
+      return null;
+    } catch (UnsupportedOperationException ex) {
+      if (errorBodies) {
+        throw ex;
+      }
+      return Objects.requireNonNullElse(ex.getMessage(), "Unsupported response");
+    }
   }
 
   private void responses(

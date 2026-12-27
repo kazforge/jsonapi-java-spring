@@ -975,7 +975,7 @@ class SpringdocHttpTest {
   }
 
   @Test
-  void queryAndDynamicStatus() throws Exception {
+  void noteCreationSchemaAndDynamicStatus() {
     var create = spec.at("/paths/~1notes/post");
     assertEquals("Create a note", create.path("summary").asString());
     assertEquals(Set.of("fields[notes]"), queryParameters(create).keySet());
@@ -993,6 +993,10 @@ class SpringdocHttpTest {
     assertEquals(15, fields.at("/alias/maxLength").asInt());
     assertEquals("custom", fields.at("/alias/example").asString());
     assertFalse(fields.path("tag").has("pattern"));
+  }
+
+  @Test
+  void noteRequestsRespectValidationAndQueryParameters() throws Exception {
     assertEquals(
         Set.of("fields[notes]", "sort"), queryParameters(spec.at("/paths/~1notes/get")).keySet());
     var request =
