@@ -6,6 +6,8 @@ import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.core.model.*;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
+import com.kazforge.jsonapi.mapping.ResourceDecoration;
+import com.kazforge.jsonapi.mapping.ResourceDecoratorRegistry;
 import com.kazforge.jsonapi.mapping.ResourceReference;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.query.JsonApiQuery;
@@ -33,6 +35,7 @@ import java.time.LocalDate;
 import java.util.*;
 import org.jspecify.annotations.Nullable;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
+import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springdoc.core.models.GroupedOpenApi;
 import org.springframework.boot.SpringBootConfiguration;
@@ -372,7 +375,39 @@ class SpringdocTestApplication {
             .addMixIn(Person.class, People.class)
             .addMixIn(Book.class, BookNames.class)
             .build();
-    return JsonApiJackson3.builder(configured).representationPolicy(policy()).build();
+    var decorators =
+        ResourceDecoratorRegistry.builder()
+            .register(Article.class, SpringdocTestApplication::articleLinks)
+            .build();
+    return JsonApiJackson3.builder(configured)
+        .representationPolicy(policy())
+        .decorators(decorators)
+        .build();
+  }
+
+  private static ResourceDecoration articleLinks(Article article) {
+    var path = "/articles/" + article.id();
+    var author = Link.ObjectLink.ofHref(path + "/author");
+    return ResourceDecoration.builder()
+        .links(Links.ofLinks(Map.of("self", new Link.StringLink(path))))
+        .relationship("author", Links.ofLinks(Map.of("related", author)))
+        .build();
+  }
+
+  @Bean
+  OpenApiCustomizer pagination() {
+    return api -> {
+      var path = Objects.requireNonNull(api.getPaths().get("/paged"));
+      var response = Objects.requireNonNull(path.getGet().getResponses().get("200"));
+      var media = Objects.requireNonNull(response.getContent().get(JsonApi.MEDIA_TYPE));
+      var links = new ObjectSchema();
+      for (String name : List.of("self", "first", "last", "prev", "next")) {
+        links.addProperty(name, new StringSchema().format("uri-reference"));
+      }
+      links.setRequired(List.of("self", "first", "last"));
+      var page = new ObjectSchema().addAllOfItem(media.getSchema());
+      media.schema(page.addProperty("links", links).addRequiredItem("links"));
+    };
   }
 
   @Bean
@@ -518,6 +553,7 @@ class SpringdocTestApplication {
           "Article", new ObjectSchema().addProperty("title", new StringSchema().maxLength(1)));
       components.addSchemas(
           "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
+      components.addSchemas("JsonApi.LinkObject", new StringSchema());
       components.addSchemas("Contact", new ObjectSchema().description("Application contact"));
       // Keep both unrelated schemas reachable when Springdoc prunes unused components.
       operation
@@ -560,9 +596,33 @@ class SpringdocTestApplication {
 
     @GetMapping("/articles")
     JsonApiResponse<List<Article>> list() {
+      var links = new LinkedHashMap<String, @Nullable Link>();
+      links.put("self", new Link.StringLink("/articles"));
+      links.put("prev", null);
       return JsonApiResponse.of(List.of(article("News", "Draft")))
           .withMeta(Meta.of(Map.of("total", 1)))
-          .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink("/articles"))));
+          .withLinks(Links.ofLinks(links));
+    }
+
+    @GetMapping("/paged")
+    JsonApiResponse<List<Article>> paged(
+        @RequestParam(name = "page[number]", defaultValue = "1") int page) {
+      var links = new LinkedHashMap<String, @Nullable Link>();
+      links.put("self", pageLink(page));
+      links.put("first", pageLink(1));
+      links.put("last", pageLink(2));
+      if (page > 1) {
+        links.put("prev", pageLink(page - 1));
+      }
+      if (page < 2) {
+        links.put("next", pageLink(page + 1));
+      }
+      return JsonApiResponse.of(List.of(article("Page " + page, null)))
+          .withLinks(Links.ofLinks(links));
+    }
+
+    private static Link pageLink(int page) {
+      return new Link.StringLink("/paged?page%5Bnumber%5D=" + page);
     }
 
     @PostMapping("/contacts")
@@ -669,7 +729,24 @@ class SpringdocTestApplication {
     @GetMapping("/denied")
     @ResponseStatus(HttpStatus.FORBIDDEN)
     JsonApiErrorResponse denied() {
-      return JsonApiErrorResponse.of(ErrorObject.builder().code("PRIVATE").title("Private").build())
+      var about =
+          new Link.ObjectLink(
+              "/help",
+              "about",
+              Link.ObjectLink.ofHref("/schema"),
+              "Access",
+              "text/html",
+              List.of("en"),
+              Meta.of(Map.of("public", true)),
+              Map.of());
+      var error =
+          ErrorObject.builder()
+              .code("PRIVATE")
+              .title("Private")
+              .links(Links.ofLinks(Map.of("about", about)))
+              .build();
+      return JsonApiErrorResponse.of(error)
+          .withLinks(Links.ofLinks(Map.of("self", new Link.StringLink("/denied"))))
           .withMeta(Meta.of(Map.of("retry", false)));
     }
 
