@@ -432,7 +432,7 @@ class SpringdocTestApplication {
   GroupedOpenApi reservedErrorComponent() {
     return GroupedOpenApi.builder()
         .group("reserved")
-        .pathsToMatch("/component-collision", "/contacts")
+        .pathsToMatch("/component-collision", "/contacts", "/private-lookup")
         .addOperationCustomizer(new ReservedErrorSchema())
         .build();
   }
@@ -565,7 +565,7 @@ class SpringdocTestApplication {
           "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
       components.addSchemas("JsonApi.LinkObject", new StringSchema());
       components.addSchemas("Contact", new ObjectSchema().description("Application contact"));
-      if (handler.getMethod().getName().equals("componentCollision")) {
+      if (Set.of("componentCollision", "privateLookup").contains(handler.getMethod().getName())) {
         components.addParameters(
             "Related", new QueryParameter().name("include").schema(new StringSchema()));
         operation.addParametersItem(

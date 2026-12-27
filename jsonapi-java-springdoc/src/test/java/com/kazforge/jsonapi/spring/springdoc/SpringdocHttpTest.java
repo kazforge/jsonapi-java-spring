@@ -954,6 +954,10 @@ class SpringdocHttpTest {
     var parameters = operation.path("parameters");
     assertEquals("#/components/parameters/Related", parameters.at("/0/$ref").asString());
     assertFalse(parameters.findValues("name").contains(mapper.valueToTree("include")));
+    assertEquals("include", group.at("/components/parameters/Related/name").asString());
+    assertEquals(
+        queryParameters(spec.at("/paths/~1private-lookup/get")),
+        queryParameters(group.at("/paths/~1private-lookup/get")));
     assertEquals(mapper.valueToTree(List.of("PUBLIC", "PRIVATE")), parameters.at("/3/schema/enum"));
     var responses = operation.path("responses");
     var title = data(group, responses.path("200")).at("/properties/attributes/properties/title");

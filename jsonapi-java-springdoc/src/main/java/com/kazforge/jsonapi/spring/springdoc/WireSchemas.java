@@ -201,18 +201,22 @@ final class WireSchemas {
       List<Parameter> parameters, String name, boolean hidden) {
     if (hidden) {
       // Springdoc may leave a named parameter without a schema for an @Operation declaration.
-      parameters.removeIf(p -> "query".equals(p.getIn()) && name.equals(p.getName()));
+      parameters.removeIf(parameter -> matchesQuery(parameter, name));
       return null;
     }
     for (var parameter : parameters) {
-      var declaration = PathParameters.resolve(components, parameter);
-      if ("query".equals(declaration.getIn()) && name.equals(declaration.getName())) {
+      if (matchesQuery(parameter, name)) {
         return parameter.get$ref() == null ? parameter : null;
       }
     }
     var added = new QueryParameter().name(name);
     parameters.add(added);
     return added;
+  }
+
+  private boolean matchesQuery(Parameter parameter, String name) {
+    var declaration = PathParameters.resolve(components, parameter);
+    return "query".equals(declaration.getIn()) && name.equals(declaration.getName());
   }
 
   Schema<Object> request(ResourceDescription description, MethodParameter input, boolean allowId) {
