@@ -228,19 +228,20 @@ final class Scalars {
       return source;
     }
     var array = member == null ? null : member.getAnnotation(ArraySchema.class);
-    return resolveValue(attribute, array == null ? override : array, source, descriptor);
+    var items = itemDescriptors(attribute, descriptor, override, array);
+    return resolveValue(attribute, array == null ? override : array, source, descriptor, items);
   }
 
   private Schema<?> resolveValue(
       Attribute attribute,
       @Nullable Annotation override,
       @Nullable Schema<?> source,
-      @Nullable PropertyDescriptor descriptor) {
+      @Nullable PropertyDescriptor descriptor,
+      Set<ContainerElementTypeDescriptor> items) {
     var type = new AnnotatedType(valueType(attribute)).resolveAsRef(true);
     if (override != null) {
       type.ctxAnnotations(new Annotation[] {override});
     }
-    var items = itemDescriptors(attribute, descriptor, override);
     boolean projectItems = items.stream().anyMatch(ElementDescriptor::hasConstraints);
     var variants = new HashSet<String>();
     // A changed child reference can also change its parent. Let Swagger rebuild references,
@@ -267,7 +268,7 @@ final class Scalars {
   private void applyItemConstraints(
       Schema<?> items, List<Annotation> constraints, AttributeResolver resolver, String name) {
     for (var constraint : constraints) {
-      if (constraint instanceof Size) {
+      if (constraint instanceof Size || constraint instanceof Pattern) {
         apply(items, constraint, name, notes);
       } else {
         resolver.applyItemConstraint(items, constraint);
@@ -275,14 +276,19 @@ final class Scalars {
     }
   }
 
+  static boolean replacesItems(@Nullable ArraySchema array) {
+    return array != null && replacesSchema(array.schema());
+  }
+
   private static Set<ContainerElementTypeDescriptor> itemDescriptors(
-      Attribute attribute, @Nullable PropertyDescriptor property, @Nullable Annotation override) {
-    if (property == null || !Collection.class.isAssignableFrom(attribute.javaHint())) {
-      return Set.of();
-    }
-    if ((override instanceof io.swagger.v3.oas.annotations.media.Schema schema
-            && replacesSchema(schema))
-        || (override instanceof ArraySchema array && replacesSchema(array.schema()))) {
+      Attribute attribute,
+      @Nullable PropertyDescriptor property,
+      io.swagger.v3.oas.annotations.media.@Nullable Schema override,
+      @Nullable ArraySchema array) {
+    if (property == null
+        || !Collection.class.isAssignableFrom(attribute.javaHint())
+        || replacesSchema(override)
+        || replacesItems(array)) {
       return Set.of();
     }
     var elements = property.getConstrainedContainerElementTypes();

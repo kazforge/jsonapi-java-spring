@@ -138,6 +138,10 @@ class SpringdocTestApplication {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public @Nullable List<@Positive Integer> codes;
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
+    public @Nullable List<@Positive Integer> ratings;
+
     @JsonProperty("post-code")
     @Min(1)
     public int postalCode;
@@ -157,7 +161,13 @@ class SpringdocTestApplication {
       @JsonApiAttribute
           PatchPresence<List<@Positive @Max(value = 0, groups = Create.class) Integer>> scores,
       @JsonApiAttribute @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
-          PatchPresence<List<@Positive Integer>> ratings) {}
+          PatchPresence<List<@Positive Integer>> ratings,
+      @JsonApiAttribute
+          PatchPresence<
+                  List<@Pattern(regexp = "[a-z]+", flags = Pattern.Flag.CASE_INSENSITIVE) String>>
+              labels,
+      @JsonApiAttribute @Schema(type = "array") @ArraySchema(schema = @Schema(description = "Rank"))
+          PatchPresence<List<@Positive Integer>> ranks) {}
 
   @JsonApiResource(type = "sections")
   public record Section(

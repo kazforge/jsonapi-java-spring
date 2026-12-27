@@ -2,6 +2,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 
 import io.swagger.v3.core.converter.*;
 import io.swagger.v3.core.jackson.ModelResolver;
+import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Configuration.GroupsValidationStrategy;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.media.Schema;
@@ -90,6 +91,10 @@ final class AttributeResolver extends ModelResolver {
         && owner != null
         && schema.getItems() != null
         && property.getPrimaryMember() == null) {
+      if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))) {
+        return super.applyBeanValidatorAnnotations(
+            schema, annotations, parent, applyNotNullAnnotations);
+      }
       definition =
           objectMapper()
               ._deserializationContext()

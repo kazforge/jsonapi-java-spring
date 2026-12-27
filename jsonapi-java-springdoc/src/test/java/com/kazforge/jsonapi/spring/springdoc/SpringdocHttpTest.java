@@ -106,6 +106,7 @@ class SpringdocHttpTest {
         log.lines()
             .anyMatch(line -> line.contains("DEBUG") && line.contains("property codec or format")));
     assertTrue(log.contains("verify Email"));
+    assertTrue(log.contains("labels: use @Schema to document this Java pattern"));
   }
 
   JsonNode exchange(String method, String path, @Nullable String body, int expected)
@@ -232,7 +233,11 @@ class SpringdocHttpTest {
         {"data":{"type":"deliveries","id":"1","attributes":%s}}
         """;
     for (var attributes :
-        List.of("{}", "{\"scores\":null,\"ratings\":null}", "{\"scores\":[1],\"ratings\":[1]}")) {
+        List.of(
+            "{}",
+            "{\"labels\":[\"ABC\"]}",
+            "{\"scores\":null,\"ratings\":null}",
+            "{\"scores\":[1],\"ratings\":[1]}")) {
       var request = body.formatted(attributes);
       exchange("PATCH", "/deliveries/1", request, 200);
       checkPayload(path, mapper.readTree(request), true);
@@ -242,24 +247,30 @@ class SpringdocHttpTest {
     assertEquals("/data/attributes/scores/0", error.at("/errors/0/source/pointer").asString());
     checkPayload(path, mapper.readTree(invalid), false);
 
-    // The application explicitly documents zero as an allowed rating.
-    var overridden = body.formatted("{\"ratings\":[0]}");
-    exchange("PATCH", "/deliveries/1", overridden, 400);
-    checkPayload(path, mapper.readTree(overridden), true);
+    // Explicit item and property schemas both take precedence over @Positive.
+    for (var field : List.of("ratings", "ranks")) {
+      var overridden = body.formatted("{\"" + field + "\":[0]}");
+      exchange("PATCH", "/deliveries/1", overridden, 400);
+      checkPayload(path, mapper.readTree(overridden), true);
+    }
   }
 
   @Test
   void writeOnlyListItemsUseDeserializationMetadata() throws Exception {
+    var path = "/paths/~1deliveries/post/requestBody";
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,%s}}}}
+        """;
     for (var value : List.of("[1]", "[0]")) {
-      var request =
-          """
-          {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,"codes":%s}}}}
-          """
-              .formatted(value);
+      var request = body.formatted("\"codes\":" + value);
       boolean valid = value.equals("[1]");
       exchange("POST", "/deliveries", request, valid ? 200 : 400);
-      checkPayload("/paths/~1deliveries/post/requestBody", mapper.readTree(request), valid);
+      checkPayload(path, mapper.readTree(request), valid);
     }
+    var overridden = body.formatted("\"ratings\":[0]");
+    exchange("POST", "/deliveries", overridden, 400);
+    checkPayload(path, mapper.readTree(overridden), true);
   }
 
   @Test
