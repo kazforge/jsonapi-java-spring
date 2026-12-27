@@ -140,7 +140,10 @@ final class WireSchemas {
       }
       parameter.schema(array(typedSchema(STRING_TYPE)));
       if (parameter.getStyle() == null) {
-        parameter.style(Parameter.StyleEnum.FORM).explode(false);
+        parameter.style(Parameter.StyleEnum.FORM);
+      }
+      if (parameter.getExplode() == null) {
+        parameter.explode(false);
       }
     }
   }

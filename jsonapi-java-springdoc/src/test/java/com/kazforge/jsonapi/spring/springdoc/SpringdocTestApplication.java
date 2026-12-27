@@ -27,6 +27,7 @@ import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter.StyleEnum;
 import io.swagger.v3.oas.models.parameters.QueryParameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
@@ -457,6 +458,9 @@ class SpringdocTestApplication {
       var responses = op.getResponses();
       var ok = responses.get("200");
       switch (handler.getMethod().getName()) {
+        case "list" -> {
+          op.addParametersItem(new QueryParameter().name("sort").style(StyleEnum.FORM));
+        }
         case "manual" -> {
           for (var content :
               List.of(op.getRequestBody().getContent(), Objects.requireNonNull(ok).getContent())) {
