@@ -25,6 +25,7 @@ import jakarta.validation.Validator;
 import java.lang.reflect.Type;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
@@ -220,7 +221,7 @@ final class WireSchemas {
   }
 
   Schema<Object> request(ResourceDescription description, MethodParameter input, boolean allowId) {
-    var resource = resource(description, input.getParameterType(), input, allowId);
+    var resource = resource(description, input.getParameterType(), input);
     var role = description.use() == CREATE_READ ? "Create" : "Patch";
     var name = names.component(input.getParameterType(), role);
     if (description.use() == CREATE_READ && !allowId) {
@@ -230,7 +231,8 @@ final class WireSchemas {
     if (!groups.isEmpty()) {
       name += ".Group-" + groups;
     }
-    return named(name + "Document", document(named(name + "Resource", resource.schema())));
+    return named(
+        name + "Document", document(named(name + "Resource", resourceSchema(resource, allowId))));
   }
 
   static boolean isEnvelope(ResolvableType type) {
@@ -238,7 +240,8 @@ final class WireSchemas {
         || type.resolve() == JsonApiResponse.class;
   }
 
-  Schema<Object> response(ResolvableType type) {
+  // Discover query capabilities even when the application supplies its own response schema.
+  Supplier<Schema<?>> response(ResolvableType type) {
     boolean nullable = type.resolve() == JsonApiNullableResponse.class;
     boolean envelope = isEnvelope(type);
     if (envelope) {
@@ -251,13 +254,22 @@ final class WireSchemas {
     if (many) {
       type = type.as(Iterable.class).getGeneric(0);
     }
-    var description = resolve(type, RESOURCE_WRITE);
-    var root = resource(description, type.toClass(), null, true);
-    var item = root.schema();
+    var root = resource(resolve(type, RESOURCE_WRITE), type.toClass(), null);
+    var included = includedResources(root);
+    collectionResponse = many;
+    if (!included.isEmpty()) {
+      standardQueryNames.add("include");
+    }
+    return () -> responseDocument(root, included, many, nullable, envelope);
+  }
+
+  private Schema<Object> responseDocument(
+      Resource root, List<Resource> included, boolean many, boolean nullable, boolean envelope) {
+    var item = resourceSchema(root, true);
     if (nullable) {
       item.addType("null");
     }
-    var name = names.component(type.toClass(), "Response");
+    var name = names.component(root.model(), "Response");
     var itemRef = named(name + (nullable ? "NullableResource" : "Resource"), item);
     var document = document(many ? array(itemRef) : itemRef);
     if (envelope) {
@@ -265,13 +277,16 @@ final class WireSchemas {
       document.addProperty("meta", typedSchema(OBJECT_TYPE));
       notes.add("Envelope members are optional. Link names and metadata are application-defined.");
     }
-    collectionResponse = many;
-    var included = includedResources(type.toClass(), root);
     if (!included.isEmpty()) {
-      standardQueryNames.add("include");
       var choices = new Schema<>();
-      included.forEach(choices::addOneOfItem);
-      document.addProperty("included", array(included.size() == 1 ? included.getFirst() : choices));
+      for (var related : included) {
+        choices.addOneOfItem(
+            named(
+                names.component(related.model(), "ResponseResource"),
+                resourceSchema(related, true)));
+      }
+      document.addProperty(
+          "included", array(included.size() == 1 ? choices.getOneOf().getFirst() : choices));
     }
     var cardinality = cardinality(many, nullable);
     return named(name + cardinality + (envelope ? "Envelope" : "") + "Document", document);
@@ -286,27 +301,29 @@ final class WireSchemas {
     return ref(name);
   }
 
-  private record Resource(Schema<Object> schema, List<Linkage> relationships) {}
+  private record Resource(
+      Class<?> model,
+      ResourceDescription description,
+      Scalars properties,
+      List<Linkage> relationships) {}
 
-  private List<Schema<Object>> includedResources(Class<?> model, Resource root) {
+  private List<Resource> includedResources(Resource root) {
     // Check each path with the same runtime MVC uses. Visit a type at its shallowest allowed depth.
     record Path(Resource source, String prefix) {}
-    var included = new LinkedHashMap<String, Schema<Object>>();
+    var included = new LinkedHashMap<String, Resource>();
     var pending = new ArrayDeque<Path>();
     pending.add(new Path(root, ""));
     while (!pending.isEmpty()) {
       var path = pending.remove();
       for (var link : path.source().relationships()) {
         var name = path.prefix() + link.name();
-        if (included.containsKey(link.targetType()) || !allowsInclude(model, name)) {
+        if (included.containsKey(link.targetType()) || !allowsInclude(root.model(), name)) {
           continue;
         }
         var target = Objects.requireNonNull(link.writeTarget());
         var description = resolve(ResolvableType.forClass(target), RESOURCE_WRITE);
-        var related = resource(description, target, null, true);
-        included.put(
-            link.targetType(),
-            named(names.component(target, "ResponseResource"), related.schema()));
+        var related = resource(description, target, null);
+        included.put(link.targetType(), related);
         pending.add(new Path(related, name + "."));
       }
     }
@@ -328,10 +345,20 @@ final class WireSchemas {
   }
 
   private Resource resource(
-      ResourceDescription description,
-      Class<?> model,
-      @Nullable MethodParameter input,
-      boolean allowId) {
+      ResourceDescription description, Class<?> model, @Nullable MethodParameter input) {
+    var properties = new Scalars(model, input, validator, this);
+    var visible =
+        description.relationships().stream()
+            .filter(link -> properties.visible(link.name()))
+            .toList();
+    if (description.use() == RESOURCE_WRITE) {
+      standardQueryNames.add("fields[" + description.resourceType() + "]");
+    }
+    return new Resource(model, description, properties, visible);
+  }
+
+  private Schema<Object> resourceSchema(Resource resource, boolean allowId) {
+    var description = resource.description();
     boolean patch = description.use() == TYPED_PATCH;
     boolean create = description.use() == CREATE_READ;
     var result = typedSchema(OBJECT_TYPE);
@@ -345,7 +372,7 @@ final class WireSchemas {
     if (!create) {
       result.addRequiredItem("id");
     }
-    var properties = new Scalars(model, input, validator, this);
+    var properties = resource.properties();
     var attributes = typedSchema(OBJECT_TYPE);
     for (var attribute : description.attributes()) {
       properties.addAttribute(attributes, attribute);
@@ -353,12 +380,8 @@ final class WireSchemas {
     if (attributes.getRequired() != null) {
       result.addRequiredItem("attributes");
     }
-    var visible =
-        description.relationships().stream()
-            .filter(link -> properties.visible(link.name()))
-            .toList();
+    var visible = resource.relationships();
     if (description.use() == RESOURCE_WRITE) {
-      standardQueryNames.add("fields[" + description.resourceType() + "]");
       result.addProperty(LINKS, links());
     }
     var relationships = projectRelationships(visible, properties, description.use());
@@ -376,7 +399,7 @@ final class WireSchemas {
     if (!visible.isEmpty() || patch) {
       result.addProperty("relationships", relationships);
     }
-    return new Resource(result, visible);
+    return result;
   }
 
   private Schema<Object> projectRelationships(List<Linkage> linkages, Scalars properties, Use use) {

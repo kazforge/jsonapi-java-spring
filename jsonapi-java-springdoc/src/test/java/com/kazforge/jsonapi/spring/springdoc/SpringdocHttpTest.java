@@ -788,10 +788,26 @@ class SpringdocHttpTest {
     assertTrue(jsonApi(earlier).at("/examples/owned/value/app").asBoolean());
     assertTrue(data(spec, earlier).isObject());
     assertEquals("Current article", earlier.path("description").asString());
-    var custom = jsonApi(spec.at("/paths/~1custom/get/responses/200"));
+    assertReference("JsonApiErrorResponse", spec.at("/paths/~1earlier/get/responses/422"));
+  }
+
+  @Test
+  void customResponseSchemaPreservesResourceQueries() throws Exception {
+    var operation = spec.at("/paths/~1custom/get");
+    var custom = jsonApi(operation.at("/responses/200"));
     assertEquals("Custom body", custom.at("/schema/description").asString());
     assertTrue(custom.at("/examples/mine/value/data").isNull());
-    assertReference("JsonApiErrorResponse", spec.at("/paths/~1earlier/get/responses/422"));
+    assertEquals(
+        Set.of("include", "fields[articles]", "fields[people]", "fields[books]"),
+        queryParameters(operation).keySet());
+    var response =
+        exchange(
+            "GET",
+            "/custom?include=author&fields%5Barticles%5D=title,author&fields%5Bpeople%5D=name",
+            null,
+            200);
+    assertEquals(Set.of("title"), response.at("/data/attributes").propertyNames());
+    assertEquals("Ada", response.at("/included/0/attributes/name").asString());
   }
 
   @Test

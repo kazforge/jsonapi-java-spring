@@ -266,8 +266,7 @@ record Documents(
       prepareStatus(
           handler, responses, attributes, dynamic && !declarations.containsKey("200"), errors);
     }
-    Supplier<Schema<?>> success =
-        linkage ? () -> schemas.linkage(type.getType()) : () -> schemas.response(type);
+    var body = responseBody(schemas, type, responses, linkage, errorBodies || errors);
     var produces = attributes.getMethodProduces();
     for (var entry : responses.entrySet()) {
       if (errorBody(entry) != errorBodies) {
@@ -284,7 +283,7 @@ record Documents(
                 annotations.stream().flatMap(response -> Arrays.stream(response.content())),
                 produces);
         result.setContent(
-            merge(result.getContent(), source, overrides, error ? schemas::errors : success));
+            merge(result.getContent(), source, overrides, error ? schemas::errors : body));
       }
     }
   }
@@ -323,6 +322,25 @@ record Documents(
     responses.addApiResponse(range, ok);
   }
 
+  private static Supplier<Schema<?>> responseBody(
+      WireSchemas schemas,
+      ResolvableType type,
+      ApiResponses responses,
+      boolean linkage,
+      boolean errorsOnly) {
+    if (errorsOnly || responses.keySet().stream().noneMatch(code -> successBody(code, type))) {
+      return schemas::errors;
+    }
+    return linkage ? () -> schemas.linkage(type.getType()) : schemas.response(type);
+  }
+
+  private static boolean successBody(String code, ResolvableType type) {
+    return code.startsWith("2")
+        && !code.equals("204")
+        && type.resolve() != void.class
+        && type.resolve() != Void.class;
+  }
+
   // Return the type whose inferred schema may be translated, or null for an application-owned body.
   private static @Nullable Type inferredType(
       Map.Entry<String, io.swagger.v3.oas.models.responses.ApiResponse> entry,
@@ -341,7 +359,7 @@ record Documents(
           ? JsonApiErrorResponse.class
           : type.getType();
     }
-    if (!code.startsWith("2") || type.resolve() == void.class || type.resolve() == Void.class) {
+    if (!successBody(code, type)) {
       return null;
     }
     // A new success description alone leaves the inferred body intact.

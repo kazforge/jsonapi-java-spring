@@ -899,7 +899,7 @@ class SpringdocTestApplication {
                 schema = @Schema(type = "object", description = "Custom body"),
                 examples = @ExampleObject(name = "mine", value = "{\"data\":null}")))
     Article custom() {
-      return article("News", "Draft");
+      return articleWithAuthor("Draft");
     }
 
     @GetMapping("/customized")
