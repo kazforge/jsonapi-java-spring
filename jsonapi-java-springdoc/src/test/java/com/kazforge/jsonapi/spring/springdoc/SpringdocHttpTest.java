@@ -956,8 +956,10 @@ class SpringdocHttpTest {
     assertTrue(group.at("/components/schemas/" + name + "/properties/errors").isObject());
     var link =
         group.at("/components/schemas/" + name + "/properties/links/additionalProperties/oneOf/1");
-    assertNotEquals("#/components/schemas/JsonApi.LinkObject", link.path("$ref").asString());
-    assertEquals(link, resolve(group, link).at("/properties/describedby/oneOf/1"));
+    var linkRef = link.path("$ref");
+    assertTrue(linkRef.isString() && !linkRef.asString().isBlank());
+    assertNotEquals("#/components/schemas/JsonApi.LinkObject", linkRef.asString());
+    assertEquals(linkRef, resolve(group, link).at("/properties/describedby/oneOf/1/$ref"));
   }
 
   @Test
