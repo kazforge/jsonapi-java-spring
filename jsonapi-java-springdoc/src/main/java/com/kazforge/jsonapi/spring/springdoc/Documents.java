@@ -2,6 +2,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
@@ -90,7 +91,17 @@ record Documents(
       var staged = ModelCopy.deepCopy(operation);
       var schemas = new WireSchemas(runtime, validator, components, names.get());
       var attributes = mediaTypes(handler);
-      responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      var unsupportedReason =
+          projectResponses(
+              staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      if (unsupportedReason != null) {
+        // A missing writer description doesn't invalidate the handler's explicit query bindings.
+        var fallback = ModelCopy.deepCopy(operation);
+        var queries = new WireSchemas(runtime, validator, components, names.get());
+        queryParameters(fallback, handler, queries);
+        queries.publish();
+        return skip(fallback, handler, unsupportedReason);
+      }
       if (errorBodies) {
         schemas.publish();
         return staged;
@@ -218,6 +229,24 @@ record Documents(
     return code.startsWith("4") || code.startsWith("5");
   }
 
+  private @Nullable String projectResponses(
+      ApiResponses target,
+      HandlerMethod handler,
+      WireSchemas schemas,
+      boolean linkage,
+      MethodAttributes attributes,
+      boolean errorBodies) {
+    try {
+      responses(target, handler, schemas, linkage, attributes, errorBodies);
+      return null;
+    } catch (UnsupportedOperationException ex) {
+      if (errorBodies) {
+        throw ex;
+      }
+      return Objects.requireNonNullElse(ex.getMessage(), "Unsupported response");
+    }
+  }
+
   private void responses(
       ApiResponses responses,
       HandlerMethod handler,
@@ -238,8 +267,7 @@ record Documents(
       prepareStatus(
           handler, responses, attributes, dynamic && !declarations.containsKey("200"), errors);
     }
-    Supplier<Schema<?>> success =
-        linkage ? () -> schemas.linkage(type.getType()) : () -> schemas.response(type);
+    var body = responseBody(schemas, type, responses, linkage, errorBodies || errors);
     var produces = attributes.getMethodProduces();
     for (var entry : responses.entrySet()) {
       if (errorBody(entry) != errorBodies) {
@@ -256,7 +284,7 @@ record Documents(
                 annotations.stream().flatMap(response -> Arrays.stream(response.content())),
                 produces);
         result.setContent(
-            merge(result.getContent(), source, overrides, error ? schemas::errors : success));
+            merge(result.getContent(), source, overrides, error ? schemas::errors : body));
       }
     }
   }
@@ -295,6 +323,35 @@ record Documents(
     responses.addApiResponse(range, ok);
   }
 
+  private static Supplier<Schema<?>> responseBody(
+      WireSchemas schemas,
+      ResolvableType type,
+      ApiResponses responses,
+      boolean linkage,
+      boolean errorsOnly) {
+    if (errorsOnly || responses.keySet().stream().noneMatch(code -> successBody(code, type))) {
+      return schemas::errors;
+    }
+    if (linkage) {
+      return () -> schemas.linkage(type.getType());
+    }
+    try {
+      return schemas.response(type);
+    } catch (UnsupportedOperationException | JsonApiMappingException ex) {
+      // Missing query metadata matters only if merge needs an inferred response schema.
+      return () -> {
+        throw ex;
+      };
+    }
+  }
+
+  private static boolean successBody(String code, ResolvableType type) {
+    return code.startsWith("2")
+        && !code.equals("204")
+        && type.resolve() != void.class
+        && type.resolve() != Void.class;
+  }
+
   // Return the type whose inferred schema may be translated, or null for an application-owned body.
   private static @Nullable Type inferredType(
       Map.Entry<String, io.swagger.v3.oas.models.responses.ApiResponse> entry,
@@ -313,7 +370,7 @@ record Documents(
           ? JsonApiErrorResponse.class
           : type.getType();
     }
-    if (!code.startsWith("2") || type.resolve() == void.class || type.resolve() == Void.class) {
+    if (!successBody(code, type)) {
       return null;
     }
     // A new success description alone leaves the inferred body intact.
@@ -490,6 +547,7 @@ record Documents(
 
   private static void queryParameters(
       Operation operation, HandlerMethod handler, WireSchemas schemas) {
+    var hidden = hiddenQueries(handler);
     var parameters = new ArrayList<io.swagger.v3.oas.models.parameters.Parameter>();
     if (operation.getParameters() != null) {
       parameters.addAll(operation.getParameters());
@@ -509,9 +567,12 @@ record Documents(
               && generatedParameter.getExample() == null
               && generatedParameter.getExamples() == null);
       if (query) {
-        schemas.query(parameters, parameter, hiddenQueries(handler));
+        schemas.query(parameters, parameter, hidden);
+      } else {
+        schemas.addSort(parameter);
       }
     }
+    schemas.standardQueries(parameters, hidden);
     operation.setParameters(parameters.isEmpty() ? null : parameters);
   }
 

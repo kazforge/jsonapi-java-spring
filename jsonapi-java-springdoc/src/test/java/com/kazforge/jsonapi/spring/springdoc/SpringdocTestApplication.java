@@ -27,6 +27,8 @@ import io.swagger.v3.oas.models.examples.Example;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.ObjectSchema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.parameters.Parameter.StyleEnum;
+import io.swagger.v3.oas.models.parameters.QueryParameter;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.*;
 import jakarta.validation.groups.ConvertGroup;
@@ -360,6 +362,15 @@ class SpringdocTestApplication {
         List.of());
   }
 
+  static Article articleWithAuthor(@Nullable String body) {
+    var author =
+        new Person(
+            UUID.fromString("11111111-1111-4111-8111-111111111111"),
+            "Ada",
+            ResourceReference.ofResource(newBook("7", "Book")));
+    return new Article("42", "News", body, ResourceReference.ofResource(author), List.of());
+  }
+
   static Book newBook(String id, String title) {
     var book = new Book();
     book.setId(id);
@@ -422,7 +433,7 @@ class SpringdocTestApplication {
   GroupedOpenApi reservedErrorComponent() {
     return GroupedOpenApi.builder()
         .group("reserved")
-        .pathsToMatch("/component-collision", "/contacts")
+        .pathsToMatch("/component-collision", "/contacts", "/private-lookup")
         .addOperationCustomizer(new ReservedErrorSchema())
         .build();
   }
@@ -447,6 +458,9 @@ class SpringdocTestApplication {
       var responses = op.getResponses();
       var ok = responses.get("200");
       switch (handler.getMethod().getName()) {
+        case "list" -> {
+          op.addParametersItem(new QueryParameter().name("sort").style(StyleEnum.FORM));
+        }
         case "manual" -> {
           for (var content :
               List.of(op.getRequestBody().getContent(), Objects.requireNonNull(ok).getContent())) {
@@ -555,6 +569,12 @@ class SpringdocTestApplication {
           "JsonApi.ErrorDocument", new ObjectSchema().addProperty("unrelated", new StringSchema()));
       components.addSchemas("JsonApi.LinkObject", new StringSchema());
       components.addSchemas("Contact", new ObjectSchema().description("Application contact"));
+      if (Set.of("componentCollision", "privateLookup").contains(handler.getMethod().getName())) {
+        components.addParameters(
+            "Related", new QueryParameter().name("include").schema(new StringSchema()));
+        operation.addParametersItem(
+            new io.swagger.v3.oas.models.parameters.Parameter().$ref("Related"));
+      }
       // Keep both unrelated schemas reachable when Springdoc prunes unused components.
       operation
           .getResponses()
@@ -595,12 +615,14 @@ class SpringdocTestApplication {
     }
 
     @GetMapping("/articles")
-    JsonApiResponse<List<Article>> list() {
+    JsonApiResponse<List<Article>> list(JsonApiRequestContext context) {
       var links = new LinkedHashMap<String, @Nullable Link>();
       links.put("self", new Link.StringLink("/articles"));
       links.put("prev", null);
-      return JsonApiResponse.of(List.of(article("News", "Draft")))
-          .withMeta(Meta.of(Map.of("total", 1)))
+      var sort =
+          context.query().sort().stream().map(key -> key.direction() + " " + key.field()).toList();
+      return JsonApiResponse.of(List.of(articleWithAuthor("Draft")))
+          .withMeta(Meta.of(Map.of("total", 1, "sort", sort)))
           .withLinks(Links.ofLinks(links));
     }
 
@@ -676,12 +698,7 @@ class SpringdocTestApplication {
 
     @GetMapping("/sections")
     Section section() {
-      var author =
-          new Person(
-              UUID.fromString("11111111-1111-4111-8111-111111111111"),
-              "Ada",
-              ResourceReference.ofResource(newBook("7", "Book")));
-      var lead = new Article("42", "News", null, ResourceReference.ofResource(author), List.of());
+      var lead = articleWithAuthor(null);
       return new Section(
           "2",
           ResourceReference.ofId("1"),
@@ -790,6 +807,10 @@ class SpringdocTestApplication {
 
     @GetMapping("/lookup")
     @Parameter(
+        name = "include",
+        in = ParameterIn.QUERY,
+        schema = @Schema(type = "string", format = "paths"))
+    @Parameter(
         name = "filter[code]",
         in = ParameterIn.QUERY,
         schema = @Schema(type = "string", format = "sku"))
@@ -798,6 +819,7 @@ class SpringdocTestApplication {
     }
 
     @GetMapping("/private-lookup")
+    @Parameter(name = "include", in = ParameterIn.QUERY, hidden = true)
     @Parameter(name = "filter[code]", in = ParameterIn.QUERY, hidden = true)
     @Operation(parameters = @Parameter(name = "page[number]", hidden = true))
     Article privateLookup(@JsonApiQueryParams Lookup query) {
@@ -815,7 +837,8 @@ class SpringdocTestApplication {
     }
 
     @GetMapping("/maybe-list")
-    JsonApiNullableResponse<List<Article>> unsupportedNullableList() {
+    JsonApiNullableResponse<List<Article>> unsupportedNullableList(
+        @JsonApiQueryParams Lookup query) {
       return JsonApiNullableResponse.of(null);
     }
 
@@ -880,7 +903,18 @@ class SpringdocTestApplication {
                 schema = @Schema(type = "object", description = "Custom body"),
                 examples = @ExampleObject(name = "mine", value = "{\"data\":null}")))
     Article custom() {
-      return article("News", "Draft");
+      return articleWithAuthor("Draft");
+    }
+
+    @PostMapping("/custom")
+    @ApiResponse(
+        responseCode = "200",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(type = "object", description = "Custom result")))
+    Object createCustom(@RequestBody NewArticle input) {
+      return article(input.title(), null);
     }
 
     @GetMapping("/customized")

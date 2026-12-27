@@ -436,24 +436,32 @@ class SpringdocHttpTest {
     }
   }
 
+  private static List<JsonNode> pathParameters(JsonNode operation) {
+    return operation
+        .path("parameters")
+        .valueStream()
+        .filter(parameter -> "path".equals(parameter.path("in").asString()))
+        .toList();
+  }
+
   @Test
   void pathParameters() throws Exception {
     for (var resource : List.of("articles", "books", "titles", "authors")) {
-      var parameters = spec.at("/paths/~1" + resource + "~1{id}/patch/parameters");
+      var parameters = pathParameters(spec.at("/paths/~1" + resource + "~1{id}/patch"));
       assertEquals(1, parameters.size(), resource);
       assertPathParameter(parameters.get(0), "id");
     }
 
-    var delivery = spec.at("/paths/~1deliveries~1{id}/get/parameters");
+    var delivery = pathParameters(spec.at("/paths/~1deliveries~1{id}/get"));
     assertEquals(1, delivery.size());
     assertPathParameter(delivery.get(0), "id");
-    assertEquals("Delivery number", delivery.at("/0/description").asString());
+    assertEquals("Delivery number", delivery.getFirst().path("description").asString());
     var route = spec.at("/paths/~1regions~1{region}~1shops~1{shop}~1deliveries~1{id}");
     var alias = resolve(spec, route.at("/parameters/0"));
     var region = resolve(spec, alias);
     assertEquals("region", region.path("name").asString());
     assertEquals("integer", region.at("/schema/type").asString());
-    var nested = route.at("/get/parameters");
+    var nested = pathParameters(route.path("get"));
     assertEquals(2, nested.size());
     assertEquals(delivery.get(0), nested.get(0));
     assertPathParameter(nested.get(1), "shop");
@@ -473,7 +481,7 @@ class SpringdocHttpTest {
     var response = exchange("GET", "/special/%7D", null, 200);
     assertEquals("Special", response.at("/data/attributes/title").asString());
     var group = exchange("GET", "/v3/api-docs/publishing", null, 200);
-    assertPathParameter(group.at("/paths/~1articles~1{id}/patch/parameters/0"), "id");
+    assertPathParameter(pathParameters(group.at("/paths/~1articles~1{id}/patch")).getFirst(), "id");
   }
 
   @Test
@@ -572,7 +580,9 @@ class SpringdocHttpTest {
         resolve(spec, list.path("items"))
             .at("/properties/relationships/properties/author/properties/data/additionalProperties")
             .asBoolean(true));
-    var flat = exchange("GET", "/ordinary", null, 200);
+    var flat =
+        exchange(
+            "GET", "/ordinary?include=unknown&fields%5Barticles%5D=body&sort=-title", null, 200);
     assertEquals("News", flat.path("title").asString());
     assertFalse(flat.has("data"));
     assertFalse(spec.at("/paths/~1ordinary/get").has("parameters"));
@@ -610,6 +620,7 @@ class SpringdocHttpTest {
 
   @Test
   void paginationOnlyConstrainsTheSelectedOperation() throws Exception {
+    assertFalse(queryParameters(spec.at("/paths/~1paged/get")).containsKey("sort"));
     var path = "/paths/~1paged/get/responses/200";
     var paged = jsonApi(spec.at(path)).path("schema");
     var generic = jsonApi(spec.at("/paths/~1articles/get/responses/200")).path("schema");
@@ -777,10 +788,46 @@ class SpringdocHttpTest {
     assertTrue(jsonApi(earlier).at("/examples/owned/value/app").asBoolean());
     assertTrue(data(spec, earlier).isObject());
     assertEquals("Current article", earlier.path("description").asString());
-    var custom = jsonApi(spec.at("/paths/~1custom/get/responses/200"));
+    assertReference("JsonApiErrorResponse", spec.at("/paths/~1earlier/get/responses/422"));
+  }
+
+  @Test
+  void customResponseSchemaPreservesResourceQueries() throws Exception {
+    var operation = spec.at("/paths/~1custom/get");
+    var custom = jsonApi(operation.at("/responses/200"));
     assertEquals("Custom body", custom.at("/schema/description").asString());
     assertTrue(custom.at("/examples/mine/value/data").isNull());
-    assertReference("JsonApiErrorResponse", spec.at("/paths/~1earlier/get/responses/422"));
+    assertEquals(
+        Set.of("include", "fields[articles]", "fields[people]", "fields[books]"),
+        queryParameters(operation).keySet());
+    var response =
+        exchange(
+            "GET",
+            "/custom?include=author&fields%5Barticles%5D=title,author&fields%5Bpeople%5D=name",
+            null,
+            200);
+    assertEquals(Set.of("title"), response.at("/data/attributes").propertyNames());
+    assertEquals("Ada", response.at("/included/0/attributes/name").asString());
+  }
+
+  @Test
+  void customResponseWithoutResourceMetadataKeepsRequestAndErrors() throws Exception {
+    var operation = spec.at("/paths/~1custom/post");
+    assertEquals(
+        "Custom result",
+        jsonApi(operation.at("/responses/200")).at("/schema/description").asString());
+    assertFalse(operation.has("parameters"));
+    for (var status : List.of("400", "406", "415")) {
+      assertReference("JsonApi.ErrorDocument", operation.at("/responses/" + status));
+    }
+    var body =
+        """
+        {"data":{"type":"articles","attributes":{"title":"Hello"}}}
+        """;
+    checkPayload("/paths/~1custom/post/requestBody", mapper.readTree(body), true);
+    var result = exchange("POST", "/custom", body, 200);
+    assertEquals("Hello", result.at("/data/attributes/title").asString());
+    exchange("POST", "/custom", "{\"title\":\"Hello\"}", 400);
   }
 
   @Test
@@ -940,9 +987,14 @@ class SpringdocHttpTest {
         "Application contact", group.at("/components/schemas/Contact/description").asString());
     assertEquals(1, group.at("/components/schemas/Article/properties/title/maxLength").asInt());
     var operation = group.at("/paths/~1component-collision/get");
+    var parameters = operation.path("parameters");
+    assertEquals("#/components/parameters/Related", parameters.at("/0/$ref").asString());
+    assertFalse(parameters.findValues("name").contains(mapper.valueToTree("include")));
+    assertEquals("include", group.at("/components/parameters/Related/name").asString());
     assertEquals(
-        mapper.valueToTree(List.of("PUBLIC", "PRIVATE")),
-        operation.at("/parameters/2/schema/enum"));
+        queryParameters(spec.at("/paths/~1private-lookup/get")),
+        queryParameters(group.at("/paths/~1private-lookup/get")));
+    assertEquals(mapper.valueToTree(List.of("PUBLIC", "PRIVATE")), parameters.at("/3/schema/enum"));
     var responses = operation.path("responses");
     var title = data(group, responses.path("200")).at("/properties/attributes/properties/title");
     assertEquals("string", title.path("type").asString());
@@ -963,10 +1015,10 @@ class SpringdocHttpTest {
   }
 
   @Test
-  void queryAndDynamicStatus() throws Exception {
+  void noteCreationSchemaAndDynamicStatus() {
     var create = spec.at("/paths/~1notes/post");
     assertEquals("Create a note", create.path("summary").asString());
-    assertFalse(create.has("parameters"));
+    assertEquals(Set.of("fields[notes]"), queryParameters(create).keySet());
     assertTrue(create.at("/responses/2XX").isObject());
     var note = payload("/paths/~1notes/post/requestBody");
     assertTrue(note.at("/properties/id").isObject());
@@ -981,10 +1033,16 @@ class SpringdocHttpTest {
     assertEquals(15, fields.at("/alias/maxLength").asInt());
     assertEquals("custom", fields.at("/alias/example").asString());
     assertFalse(fields.path("tag").has("pattern"));
-    assertFalse(spec.at("/paths/~1notes/get").has("parameters"));
+  }
+
+  @Test
+  void noteRequestsRespectValidationAndQueryParameters() throws Exception {
+    assertEquals(
+        Set.of("fields[notes]", "sort"), queryParameters(spec.at("/paths/~1notes/get")).keySet());
     var request =
         "{\"data\":{\"type\":\"notes\",\"id\":\"n1\",\"attributes\":{\"subject\":\"Hi\",\"tag\":\"X\",\"email\":\"a@b.net\",\"alias\":\"custom\"}}}";
-    exchange("POST", "/notes", request, 201);
+    var created = exchange("POST", "/notes?fields%5Bnotes%5D=subject", request, 201);
+    assertEquals(Set.of("subject"), created.at("/data/attributes").propertyNames());
     var supplementary = request.replace("Hi", "😀");
     checkPayload("/paths/~1notes/post/requestBody", mapper.readTree(supplementary), true);
     exchange("POST", "/notes", supplementary, 201);
@@ -992,16 +1050,55 @@ class SpringdocHttpTest {
     exchange("POST", "/notes", request.replace("Hi", "A\u0085"), 400);
     exchange("POST", "/notes", request.replace("a@b.net", "invalid"), 400);
     exchange("POST", "/notes", request.replace("custom", "INVALID"), 400);
-    exchange("GET", "/notes", null, 200);
+    exchange("GET", "/notes?sort=-subject,email", null, 200);
+  }
+
+  private static Map<String, JsonNode> queryParameters(JsonNode operation) {
+    var inputs = new LinkedHashMap<String, JsonNode>();
+    for (var item : operation.path("parameters")) {
+      assertEquals("query", item.path("in").asString());
+      assertNull(inputs.put(item.path("name").asString(), item));
+    }
+    return inputs;
+  }
+
+  @Test
+  void standardQueriesFollowTheResourceAndHandler() throws Exception {
+    var inputs = queryParameters(spec.at("/paths/~1articles/get"));
+    assertEquals(
+        Set.of("include", "fields[articles]", "fields[people]", "fields[books]", "sort"),
+        inputs.keySet());
+    for (var parameter : inputs.values()) {
+      assertEquals("form", parameter.path("style").asString());
+      assertFalse(parameter.path("explode").asBoolean(true));
+      assertEquals("array", parameter.at("/schema/type").asString());
+      assertEquals("string", parameter.at("/schema/items/type").asString());
+    }
+    var url =
+        "/articles?include=author,author.book&fields%5Barticles%5D=title,author&fields%5Bpeople%5D=name&sort=-title,id";
+    var result = exchange("GET", url, null, 200);
+    assertEquals(
+        mapper.valueToTree(List.of("DESCENDING title", "ASCENDING id")), result.at("/meta/sort"));
+    assertEquals(Set.of("title"), result.at("/data/0/attributes").propertyNames());
+    assertEquals(2, result.path("included").size());
+    exchange("GET", url + "&sort=id", null, 400);
+    assertFalse(spec.at("/paths/~1editors/get").has("parameters"));
+    exchange("GET", "/editors?include=author", null, 400);
   }
 
   @Test
   void searchBindsAndValidatesTypedQueryParameters() throws Exception {
-    var inputs = new LinkedHashMap<String, JsonNode>();
-    for (var item : spec.at("/paths/~1search/get/parameters")) {
-      assertNull(inputs.put(item.path("name").asString(), item));
-    }
-    assertEquals(Set.of("filter[status]", "page[size]", "filter[tag]"), inputs.keySet());
+    var inputs = queryParameters(spec.at("/paths/~1search/get"));
+    assertEquals(
+        Set.of(
+            "filter[status]",
+            "page[size]",
+            "filter[tag]",
+            "fields[articles]",
+            "fields[people]",
+            "fields[books]",
+            "include"),
+        inputs.keySet());
     var status = Objects.requireNonNull(inputs.get("filter[status]"));
     assertEquals("[\"DRAFT\",\"PUBLISHED\"]", status.at("/schema/enum").toString());
     assertTrue(status.path("required").asBoolean(), status::toString);
@@ -1033,16 +1130,20 @@ class SpringdocHttpTest {
 
   @Test
   void lookupPreservesTheCustomQuerySchema() throws Exception {
-    var lookup = spec.at("/paths/~1lookup/get/parameters");
-    assertEquals(3, lookup.size());
-    assertEquals("sku", lookup.at("/0/schema/format").asString());
-    assertEquals("page[number]", lookup.at("/1/name").asString());
-    var hidden = spec.at("/paths/~1private-lookup/get");
-    assertEquals(1, hidden.path("parameters").size());
-    assertEquals("filter[visibility]", hidden.at("/parameters/0/name").asString());
+    var lookup = queryParameters(spec.at("/paths/~1lookup/get"));
     assertEquals(
-        mapper.valueToTree(List.of("PUBLIC", "PRIVATE")), hidden.at("/parameters/0/schema/enum"));
-    assertEquals(hidden.at("/parameters/0"), lookup.path(2));
+        "sku", Objects.requireNonNull(lookup.get("filter[code]")).at("/schema/format").asString());
+    assertEquals(
+        "paths", Objects.requireNonNull(lookup.get("include")).at("/schema/format").asString());
+    assertTrue(lookup.containsKey("page[number]"));
+    var hidden = spec.at("/paths/~1private-lookup/get");
+    var visible = queryParameters(hidden);
+    assertEquals(
+        Set.of("filter[visibility]", "fields[articles]", "fields[people]", "fields[books]"),
+        visible.keySet());
+    var visibility = Objects.requireNonNull(visible.get("filter[visibility]"));
+    assertEquals(mapper.valueToTree(List.of("PUBLIC", "PRIVATE")), visibility.at("/schema/enum"));
+    assertEquals(visibility, lookup.get("filter[visibility]"));
     assertReference("JsonApi.ErrorDocument", hidden.at("/responses/400"));
     for (var path : List.of("/lookup", "/private-lookup")) {
       var response =
@@ -1093,7 +1194,11 @@ class SpringdocHttpTest {
     assertTrue(
         payload("/paths/~1maybe/get/responses/200").path("type").toString().contains("null"));
     assertTrue(exchange("GET", "/maybe", null, 200).path("data").isNull());
-    var nullableList = spec.at("/paths/~1maybe-list/get/responses/200/content");
+    var unsupported = spec.at("/paths/~1maybe-list/get");
+    assertEquals(
+        Set.of("filter[code]", "page[number]", "filter[visibility]"),
+        queryParameters(unsupported).keySet());
+    var nullableList = unsupported.at("/responses/200/content");
     assertTrue(nullableList.at("/*~1*/schema/$ref").isString(), nullableList::toString);
     assertFalse(nullableList.has(JsonApi.MEDIA_TYPE));
     var change = payload("/paths/~1authors~1{id}/patch/requestBody");

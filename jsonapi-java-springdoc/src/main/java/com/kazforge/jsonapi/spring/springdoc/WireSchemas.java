@@ -11,6 +11,7 @@ import com.kazforge.jsonapi.jackson3.Jackson3JsonApi;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Linkage;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
+import com.kazforge.jsonapi.query.JsonApiQuery;
 import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.document.*;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
@@ -24,6 +25,7 @@ import jakarta.validation.Validator;
 import java.lang.reflect.Type;
 import java.util.*;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.jspecify.annotations.Nullable;
 import org.springframework.beans.BeanUtils;
@@ -44,6 +46,8 @@ final class WireSchemas {
   private final SchemaNames names;
   private final Components components;
   private final Components additions = new Components();
+  private final Set<String> standardQueryNames = new LinkedHashSet<>();
+  private boolean collectionResponse;
   private @Nullable String errorName;
   private @Nullable String linkObjectName;
 
@@ -96,20 +100,50 @@ final class WireSchemas {
           fields == null
               ? new MethodParameter(constructor, i)
               : MethodParameter.forFieldAwareConstructor(constructor, i, fields[i].getName());
-      var key = binding.getParameterAnnotation(BindParam.class);
-      if (key == null) {
+      var parameter = boundQueryParameter(parameters, binding, hiddenNames);
+      if (parameter == null) {
         continue;
       }
-      if (hiddenNames.contains(key.value()) || hidden(binding)) {
-        // Springdoc may leave a named parameter without a schema for an @Operation declaration.
-        parameters.removeIf(p -> "query".equals(p.getIn()) && key.value().equals(p.getName()));
-      } else {
-        var property =
-            bean == null ? null : bean.getConstraintsForProperty(binding.getParameter().getName());
-        var parameter = queryParameter(parameters, key.value());
-        var local = new Components().schemas(new LinkedHashMap<>());
-        Scalars.query(parameter, binding, property, local, notes);
-        local.getSchemas().forEach((name, schema) -> queryComponent(parameter, name, schema));
+      var property =
+          bean == null ? null : bean.getConstraintsForProperty(binding.getParameter().getName());
+      var local = new Components().schemas(new LinkedHashMap<>());
+      Scalars.query(parameter, binding, property, local, notes);
+      local.getSchemas().forEach((name, schema) -> queryComponent(parameter, name, schema));
+    }
+  }
+
+  private @Nullable Parameter boundQueryParameter(
+      List<Parameter> parameters, MethodParameter binding, Set<String> hiddenNames) {
+    if (binding.getParameterType() == JsonApiQuery.class) {
+      addSort(binding);
+      return null;
+    }
+    var key = binding.getParameterAnnotation(BindParam.class);
+    if (key == null) {
+      return null;
+    }
+    return queryParameter(
+        parameters, key.value(), hiddenNames.contains(key.value()) || hidden(binding));
+  }
+
+  void addSort(MethodParameter input) {
+    if (collectionResponse && !hidden(input)) {
+      standardQueryNames.add("sort");
+    }
+  }
+
+  void standardQueries(List<Parameter> parameters, Set<String> hiddenNames) {
+    for (var name : standardQueryNames) {
+      var parameter = queryParameter(parameters, name, hiddenNames.contains(name));
+      if (parameter == null || parameter.getSchema() != null || parameter.getContent() != null) {
+        continue;
+      }
+      parameter.schema(array(typedSchema(STRING_TYPE)));
+      if (parameter.getStyle() == null) {
+        parameter.style(Parameter.StyleEnum.FORM);
+      }
+      if (parameter.getExplode() == null) {
+        parameter.explode(false);
       }
     }
   }
@@ -167,10 +201,16 @@ final class WireSchemas {
     return declaration != null && declaration.hidden();
   }
 
-  private static Parameter queryParameter(List<Parameter> parameters, String name) {
+  private @Nullable Parameter queryParameter(
+      List<Parameter> parameters, String name, boolean hidden) {
+    if (hidden) {
+      // Springdoc may leave a named parameter without a schema for an @Operation declaration.
+      parameters.removeIf(parameter -> matchesQuery(parameter, name));
+      return null;
+    }
     for (var parameter : parameters) {
-      if ("query".equals(parameter.getIn()) && name.equals(parameter.getName())) {
-        return parameter;
+      if (matchesQuery(parameter, name)) {
+        return parameter.get$ref() == null ? parameter : null;
       }
     }
     var added = new QueryParameter().name(name);
@@ -178,8 +218,13 @@ final class WireSchemas {
     return added;
   }
 
+  private boolean matchesQuery(Parameter parameter, String name) {
+    var declaration = PathParameters.resolve(components, parameter);
+    return "query".equals(declaration.getIn()) && name.equals(declaration.getName());
+  }
+
   Schema<Object> request(ResourceDescription description, MethodParameter input, boolean allowId) {
-    var resource = resource(description, input.getParameterType(), input, allowId);
+    var resource = resource(description, input.getParameterType(), input);
     var role = description.use() == CREATE_READ ? "Create" : "Patch";
     var name = names.component(input.getParameterType(), role);
     if (description.use() == CREATE_READ && !allowId) {
@@ -189,7 +234,8 @@ final class WireSchemas {
     if (!groups.isEmpty()) {
       name += ".Group-" + groups;
     }
-    return named(name + "Document", document(named(name + "Resource", resource.schema())));
+    return named(
+        name + "Document", document(named(name + "Resource", resourceSchema(resource, allowId))));
   }
 
   static boolean isEnvelope(ResolvableType type) {
@@ -197,7 +243,8 @@ final class WireSchemas {
         || type.resolve() == JsonApiResponse.class;
   }
 
-  Schema<Object> response(ResolvableType type) {
+  // Discover query capabilities even when the application supplies its own response schema.
+  Supplier<Schema<?>> response(ResolvableType type) {
     boolean nullable = type.resolve() == JsonApiNullableResponse.class;
     boolean envelope = isEnvelope(type);
     if (envelope) {
@@ -210,13 +257,28 @@ final class WireSchemas {
     if (many) {
       type = type.as(Iterable.class).getGeneric(0);
     }
-    var description = resolve(type, RESOURCE_WRITE);
-    var root = resource(description, type.toClass(), null, true);
-    var item = root.schema();
+    var root = resource(resolve(type, RESOURCE_WRITE), type.toClass(), null);
+    var included = includedResources(root);
+    collectionResponse = many;
+    addFieldset(root);
+    included.forEach(this::addFieldset);
+    if (!included.isEmpty()) {
+      standardQueryNames.add("include");
+    }
+    return () -> responseDocument(root, included, many, nullable, envelope);
+  }
+
+  private void addFieldset(Resource resource) {
+    standardQueryNames.add("fields[" + resource.description().resourceType() + "]");
+  }
+
+  private Schema<Object> responseDocument(
+      Resource root, List<Resource> included, boolean many, boolean nullable, boolean envelope) {
+    var item = resourceSchema(root, true);
     if (nullable) {
       item.addType("null");
     }
-    var name = names.component(type.toClass(), "Response");
+    var name = names.component(root.model(), "Response");
     var itemRef = named(name + (nullable ? "NullableResource" : "Resource"), item);
     var document = document(many ? array(itemRef) : itemRef);
     if (envelope) {
@@ -224,11 +286,16 @@ final class WireSchemas {
       document.addProperty("meta", typedSchema(OBJECT_TYPE));
       notes.add("Envelope members are optional. Link names and metadata are application-defined.");
     }
-    var included = includedResources(type.toClass(), root);
     if (!included.isEmpty()) {
       var choices = new Schema<>();
-      included.forEach(choices::addOneOfItem);
-      document.addProperty("included", array(included.size() == 1 ? included.getFirst() : choices));
+      for (var related : included) {
+        choices.addOneOfItem(
+            named(
+                names.component(related.model(), "ResponseResource"),
+                resourceSchema(related, true)));
+      }
+      document.addProperty(
+          "included", array(included.size() == 1 ? choices.getOneOf().getFirst() : choices));
     }
     var cardinality = cardinality(many, nullable);
     return named(name + cardinality + (envelope ? "Envelope" : "") + "Document", document);
@@ -243,27 +310,29 @@ final class WireSchemas {
     return ref(name);
   }
 
-  private record Resource(Schema<Object> schema, List<Linkage> relationships) {}
+  private record Resource(
+      Class<?> model,
+      ResourceDescription description,
+      Scalars properties,
+      List<Linkage> relationships) {}
 
-  private List<Schema<Object>> includedResources(Class<?> model, Resource root) {
+  private List<Resource> includedResources(Resource root) {
     // Check each path with the same runtime MVC uses. Visit a type at its shallowest allowed depth.
     record Path(Resource source, String prefix) {}
-    var included = new LinkedHashMap<String, Schema<Object>>();
+    var included = new LinkedHashMap<String, Resource>();
     var pending = new ArrayDeque<Path>();
     pending.add(new Path(root, ""));
     while (!pending.isEmpty()) {
       var path = pending.remove();
       for (var link : path.source().relationships()) {
         var name = path.prefix() + link.name();
-        if (included.containsKey(link.targetType()) || !allowsInclude(model, name)) {
+        if (included.containsKey(link.targetType()) || !allowsInclude(root.model(), name)) {
           continue;
         }
         var target = Objects.requireNonNull(link.writeTarget());
         var description = resolve(ResolvableType.forClass(target), RESOURCE_WRITE);
-        var related = resource(description, target, null, true);
-        included.put(
-            link.targetType(),
-            named(names.component(target, "ResponseResource"), related.schema()));
+        var related = resource(description, target, null);
+        included.put(link.targetType(), related);
         pending.add(new Path(related, name + "."));
       }
     }
@@ -285,10 +354,17 @@ final class WireSchemas {
   }
 
   private Resource resource(
-      ResourceDescription description,
-      Class<?> model,
-      @Nullable MethodParameter input,
-      boolean allowId) {
+      ResourceDescription description, Class<?> model, @Nullable MethodParameter input) {
+    var properties = new Scalars(model, input, validator, this);
+    var visible =
+        description.relationships().stream()
+            .filter(link -> properties.visible(link.name()))
+            .toList();
+    return new Resource(model, description, properties, visible);
+  }
+
+  private Schema<Object> resourceSchema(Resource resource, boolean allowId) {
+    var description = resource.description();
     boolean patch = description.use() == TYPED_PATCH;
     boolean create = description.use() == CREATE_READ;
     var result = typedSchema(OBJECT_TYPE);
@@ -302,7 +378,7 @@ final class WireSchemas {
     if (!create) {
       result.addRequiredItem("id");
     }
-    var properties = new Scalars(model, input, validator, this);
+    var properties = resource.properties();
     var attributes = typedSchema(OBJECT_TYPE);
     for (var attribute : description.attributes()) {
       properties.addAttribute(attributes, attribute);
@@ -310,10 +386,7 @@ final class WireSchemas {
     if (attributes.getRequired() != null) {
       result.addRequiredItem("attributes");
     }
-    var visible =
-        description.relationships().stream()
-            .filter(link -> properties.visible(link.name()))
-            .toList();
+    var visible = resource.relationships();
     if (description.use() == RESOURCE_WRITE) {
       result.addProperty(LINKS, links());
     }
@@ -332,7 +405,7 @@ final class WireSchemas {
     if (!visible.isEmpty() || patch) {
       result.addProperty("relationships", relationships);
     }
-    return new Resource(result, visible);
+    return result;
   }
 
   private Schema<Object> projectRelationships(List<Linkage> linkages, Scalars properties, Use use) {

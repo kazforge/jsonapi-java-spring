@@ -31,6 +31,7 @@ import org.springdoc.core.utils.SpringDocAnnotationsUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Nullness;
+import org.springframework.util.function.SingletonSupplier;
 import org.springframework.validation.annotation.ValidationAnnotationUtils;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
@@ -52,7 +53,7 @@ final class Scalars {
   private final ModelConverterContext nativeModels =
       new ModelConverterContextImpl(ModelConverters.getInstance(true).getConverters());
   private final WireSchemas schemas;
-  private final Schema<?> resolved;
+  private final SingletonSupplier<Schema<?>> resolved;
 
   Scalars(
       Class<?> model, @Nullable MethodParameter input, Validator validator, WireSchemas schemas) {
@@ -73,7 +74,7 @@ final class Scalars {
     this.notes = schemas.notes;
     bean = validator.getConstraintsForClass(model);
     groups = validationGroups(input);
-    resolved = nativeModels.resolve(new AnnotatedType(model));
+    resolved = SingletonSupplier.of(() -> nativeModels.resolve(new AnnotatedType(model)));
   }
 
   static Class<?>[] validationGroups(@Nullable MethodParameter input) {
@@ -185,7 +186,7 @@ final class Scalars {
     if (!tracked && required(name, nonNull)) {
       attributes.addRequiredItem(attribute.name());
     }
-    Schema<?> source = resolved.getProperties().get(name);
+    Schema<?> source = resolved.obtain().getProperties().get(name);
     if (tracked || needsProjection(descriptor, constraints)) {
       source = null;
     } else if (source != null) {
