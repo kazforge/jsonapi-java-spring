@@ -56,9 +56,15 @@ Only simple ASCII literals and character classes are inferred from `@Pattern`.
 
 [Typed queries](queries-and-representation.md#typed-query-parameter-binding) use the
 `@BindParam` names on your `@JsonApiQueryParams` constructor. Lists use repeated keys.
-A raw `JsonApiQuery` adds no parameters. Pagination metadata and link names are application-defined.
-The schema for `included` follows visible relationships allowed by the configured `JsonApi`
-runtime. `@Schema(hidden = true)` leaves MVC binding unchanged. PATCH schemas reject hidden
+Pagination metadata and link names are application-defined.
+
+For responses Core can describe, Springdoc documents sparse fieldsets such as
+`fields[articles]` for primary and included resource types. It adds `include` when
+the runtime permits a visible relationship. Collection handlers that receive
+`JsonApiRequestContext` or a query DTO with `JsonApiQuery` also expose `sort`.
+These parameters use comma-separated values. Use `@Parameter` to document allowed values.
+
+`@Schema(hidden = true)` leaves MVC binding unchanged. PATCH schemas reject hidden
 members along with other undocumented fields.
 
 Declare fixed statuses with `@ResponseStatus` or `@ApiResponse`. For example,

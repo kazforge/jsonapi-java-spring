@@ -90,7 +90,20 @@ record Documents(
       var staged = ModelCopy.deepCopy(operation);
       var schemas = new WireSchemas(runtime, validator, components, names.get());
       var attributes = mediaTypes(handler);
-      responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      try {
+        responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      } catch (UnsupportedOperationException ex) {
+        if (errorBodies) {
+          throw ex;
+        }
+        // A missing writer description doesn't invalidate the handler's explicit query bindings.
+        var fallback = ModelCopy.deepCopy(operation);
+        var queries = new WireSchemas(runtime, validator, components, names.get());
+        queryParameters(fallback, handler, queries);
+        queries.publish();
+        return skip(
+            fallback, handler, Objects.requireNonNullElse(ex.getMessage(), "Unsupported response"));
+      }
       if (errorBodies) {
         schemas.publish();
         return staged;
@@ -490,6 +503,7 @@ record Documents(
 
   private static void queryParameters(
       Operation operation, HandlerMethod handler, WireSchemas schemas) {
+    var hidden = hiddenQueries(handler);
     var parameters = new ArrayList<io.swagger.v3.oas.models.parameters.Parameter>();
     if (operation.getParameters() != null) {
       parameters.addAll(operation.getParameters());
@@ -509,9 +523,12 @@ record Documents(
               && generatedParameter.getExample() == null
               && generatedParameter.getExamples() == null);
       if (query) {
-        schemas.query(parameters, parameter, hiddenQueries(handler));
+        schemas.query(parameters, parameter, hidden);
+      } else {
+        schemas.addSort(parameter);
       }
     }
+    schemas.standardQueries(parameters, hidden);
     operation.setParameters(parameters.isEmpty() ? null : parameters);
   }
 

@@ -11,6 +11,7 @@ import com.kazforge.jsonapi.jackson3.Jackson3JsonApi;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Linkage;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
+import com.kazforge.jsonapi.query.JsonApiQuery;
 import com.kazforge.jsonapi.representation.RepresentationSelection;
 import com.kazforge.jsonapi.spring.webmvc.document.*;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
@@ -44,6 +45,8 @@ final class WireSchemas {
   private final SchemaNames names;
   private final Components components;
   private final Components additions = new Components();
+  private final Set<String> standardQueryNames = new LinkedHashSet<>();
+  private boolean collectionResponse;
   private @Nullable String errorName;
   private @Nullable String linkObjectName;
 
@@ -96,20 +99,43 @@ final class WireSchemas {
           fields == null
               ? new MethodParameter(constructor, i)
               : MethodParameter.forFieldAwareConstructor(constructor, i, fields[i].getName());
+      if (binding.getParameterType() == JsonApiQuery.class) {
+        addSort(binding);
+        continue;
+      }
       var key = binding.getParameterAnnotation(BindParam.class);
       if (key == null) {
         continue;
       }
-      if (hiddenNames.contains(key.value()) || hidden(binding)) {
-        // Springdoc may leave a named parameter without a schema for an @Operation declaration.
-        parameters.removeIf(p -> "query".equals(p.getIn()) && key.value().equals(p.getName()));
-      } else {
-        var property =
-            bean == null ? null : bean.getConstraintsForProperty(binding.getParameter().getName());
-        var parameter = queryParameter(parameters, key.value());
-        var local = new Components().schemas(new LinkedHashMap<>());
-        Scalars.query(parameter, binding, property, local, notes);
-        local.getSchemas().forEach((name, schema) -> queryComponent(parameter, name, schema));
+      var parameter =
+          queryParameter(
+              parameters, key.value(), hiddenNames.contains(key.value()) || hidden(binding));
+      if (parameter == null) {
+        continue;
+      }
+      var property =
+          bean == null ? null : bean.getConstraintsForProperty(binding.getParameter().getName());
+      var local = new Components().schemas(new LinkedHashMap<>());
+      Scalars.query(parameter, binding, property, local, notes);
+      local.getSchemas().forEach((name, schema) -> queryComponent(parameter, name, schema));
+    }
+  }
+
+  void addSort(MethodParameter input) {
+    if (collectionResponse && !hidden(input)) {
+      standardQueryNames.add("sort");
+    }
+  }
+
+  void standardQueries(List<Parameter> parameters, Set<String> hiddenNames) {
+    for (var name : standardQueryNames) {
+      var parameter = queryParameter(parameters, name, hiddenNames.contains(name));
+      if (parameter == null || parameter.getSchema() != null || parameter.getContent() != null) {
+        continue;
+      }
+      parameter.schema(array(typedSchema(STRING_TYPE)));
+      if (parameter.getStyle() == null) {
+        parameter.style(Parameter.StyleEnum.FORM).explode(false);
       }
     }
   }
@@ -167,10 +193,17 @@ final class WireSchemas {
     return declaration != null && declaration.hidden();
   }
 
-  private static Parameter queryParameter(List<Parameter> parameters, String name) {
+  private @Nullable Parameter queryParameter(
+      List<Parameter> parameters, String name, boolean hidden) {
+    if (hidden) {
+      // Springdoc may leave a named parameter without a schema for an @Operation declaration.
+      parameters.removeIf(p -> "query".equals(p.getIn()) && name.equals(p.getName()));
+      return null;
+    }
     for (var parameter : parameters) {
-      if ("query".equals(parameter.getIn()) && name.equals(parameter.getName())) {
-        return parameter;
+      var declaration = PathParameters.resolve(components, parameter);
+      if ("query".equals(declaration.getIn()) && name.equals(declaration.getName())) {
+        return parameter.get$ref() == null ? parameter : null;
       }
     }
     var added = new QueryParameter().name(name);
@@ -224,8 +257,10 @@ final class WireSchemas {
       document.addProperty("meta", typedSchema(OBJECT_TYPE));
       notes.add("Envelope members are optional. Link names and metadata are application-defined.");
     }
+    collectionResponse = many;
     var included = includedResources(type.toClass(), root);
     if (!included.isEmpty()) {
+      standardQueryNames.add("include");
       var choices = new Schema<>();
       included.forEach(choices::addOneOfItem);
       document.addProperty("included", array(included.size() == 1 ? included.getFirst() : choices));
@@ -315,6 +350,7 @@ final class WireSchemas {
             .filter(link -> properties.visible(link.name()))
             .toList();
     if (description.use() == RESOURCE_WRITE) {
+      standardQueryNames.add("fields[" + description.resourceType() + "]");
       result.addProperty(LINKS, links());
     }
     var relationships = projectRelationships(visible, properties, description.use());

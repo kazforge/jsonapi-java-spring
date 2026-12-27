@@ -2,6 +2,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
 import io.swagger.v3.core.util.PathUtils;
+import io.swagger.v3.oas.models.Components;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.PathItem;
 import io.swagger.v3.oas.models.media.StringSchema;
@@ -68,15 +69,15 @@ record PathParameters(
       return;
     }
     for (var parameter : parameters) {
-      var declaration = resolve(api, parameter);
+      var declaration = resolve(api.getComponents(), parameter);
       if ("path".equals(declaration.getIn())) {
         missing.remove(declaration.getName());
       }
     }
   }
 
-  private static Parameter resolve(OpenAPI api, Parameter parameter) {
-    var definitions = api.getComponents().getParameters();
+  static Parameter resolve(Components components, Parameter parameter) {
+    var definitions = components.getParameters();
     var visited = new HashSet<String>();
     var current = parameter;
     while (definitions != null && current.get$ref() != null) {
