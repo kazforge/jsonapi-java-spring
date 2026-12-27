@@ -15,6 +15,7 @@ import java.util.*;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.databind.util.ClassUtil;
 
 /** Give Swagger the validation groups in effect at each property it resolves. */
@@ -73,6 +74,34 @@ final class AttributeResolver extends ModelResolver {
       owner = parent;
       groups = incoming;
     }
+  }
+
+  @Override
+  @SuppressWarnings("rawtypes")
+  protected boolean applyBeanValidatorAnnotations(
+      BeanPropertyDefinition property,
+      Schema schema,
+      Annotation[] annotations,
+      Schema parent,
+      boolean applyNotNullAnnotations) {
+    // Use the same write-only member for item annotations that Swagger uses for the value.
+    var definition = property;
+    if (!groups.isEmpty()
+        && owner != null
+        && schema.getItems() != null
+        && property.getPrimaryMember() == null) {
+      definition =
+          objectMapper()
+              ._deserializationContext()
+              .introspectBeanDescription(owner)
+              .findProperties()
+              .stream()
+              .filter(candidate -> candidate.getInternalName().equals(property.getInternalName()))
+              .findFirst()
+              .orElse(property);
+    }
+    return super.applyBeanValidatorAnnotations(
+        definition, schema, annotations, parent, applyNotNullAnnotations);
   }
 
   // Type-use constraints belong to the enclosing bean, independently of @Valid on the items.

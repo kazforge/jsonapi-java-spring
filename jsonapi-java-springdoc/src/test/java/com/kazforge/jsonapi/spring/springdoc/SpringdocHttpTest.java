@@ -225,6 +225,44 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void patchValidatesSuppliedListItems() throws Exception {
+    var path = "/paths/~1deliveries~1{id}/patch/requestBody";
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":%s}}
+        """;
+    for (var attributes :
+        List.of("{}", "{\"scores\":null,\"ratings\":null}", "{\"scores\":[1],\"ratings\":[1]}")) {
+      var request = body.formatted(attributes);
+      exchange("PATCH", "/deliveries/1", request, 200);
+      checkPayload(path, mapper.readTree(request), true);
+    }
+    var invalid = body.formatted("{\"scores\":[0]}");
+    var error = exchange("PATCH", "/deliveries/1", invalid, 400);
+    assertEquals("/data/attributes/scores/0", error.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(invalid), false);
+
+    // The application explicitly documents zero as an allowed rating.
+    var overridden = body.formatted("{\"ratings\":[0]}");
+    exchange("PATCH", "/deliveries/1", overridden, 400);
+    checkPayload(path, mapper.readTree(overridden), true);
+  }
+
+  @Test
+  void writeOnlyListItemsUseDeserializationMetadata() throws Exception {
+    for (var value : List.of("[1]", "[0]")) {
+      var request =
+          """
+          {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,"codes":%s}}}}
+          """
+              .formatted(value);
+      boolean valid = value.equals("[1]");
+      exchange("POST", "/deliveries", request, valid ? 200 : 400);
+      checkPayload("/paths/~1deliveries/post/requestBody", mapper.readTree(request), valid);
+    }
+  }
+
+  @Test
   void listItemLengthAccountsForUtf16() throws Exception {
     var body =
         """
