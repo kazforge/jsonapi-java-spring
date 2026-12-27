@@ -70,30 +70,9 @@ without changing the request or success schema. A dynamic `ResponseEntity` succe
 
 Use Swagger's `@Schema` on individual fields and `@Content` for a specific media type.
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
-custom serializers and Java-specific validation patterns. For final programmatic changes,
-use an `OpenApiCustomizer` or a `GlobalOpenApiCustomizer` for all groups. Editing a shared
-component changes every operation that references it.
-
-For example, the Demo always returns `self`, `first` and `last` on article pages.
-The first page omits `prev` and the last omits `next`. Use `allOf` to combine the
-generated response schema with these payload constraints for just this operation.
-
-```java
-@Bean
-OpenApiCustomizer articlePagination() {
-  return api -> {
-    var response = api.getPaths().get("/articles").getGet().getResponses().get("200");
-    var media = response.getContent().get(JsonApi.MEDIA_TYPE);
-    var links = new ObjectSchema();
-    for (String name : List.of("self", "first", "last", "prev", "next")) {
-      links.addProperty(name, new StringSchema().format("uri-reference"));
-    }
-    links.setRequired(List.of("self", "first", "last"));
-    var page = new ObjectSchema().addAllOfItem(media.getSchema());
-    media.schema(page.addProperty("links", links).addRequiredItem("links"));
-  };
-}
-```
+custom serializers and Java-specific validation patterns. Use Springdoc’s `OpenApiCustomizer` to
+add link constraints to one operation or `GlobalOpenApiCustomizer` to apply changes across
+all groups. Editing a shared component changes every operation that references it.
 
 If a nested component name still conflicts after Springdoc tries a validation-specific name,
 the attribute stays generic. Supply an explicit `@Schema` for that attribute.
