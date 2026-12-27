@@ -70,11 +70,16 @@ members along with other undocumented fields.
 Declare fixed statuses with `@ResponseStatus` or `@ApiResponse`. For example,
 `@ApiResponse(responseCode = "409", description = "Conflict")` documents a conflict
 without changing the request or success schema. A dynamic `ResponseEntity` success uses
-`2XX`. The module also documents [protocol errors](validation-and-errors.md).
+`2XX`. Each generated [protocol error](validation-and-errors.md) response includes one
+example from the MVC error mapping. A response can still contain multiple errors.
 
 ## Overrides {#customize-the-documentation}
 
-Use Swagger's `@Schema` on individual fields and `@Content` for a specific media type.
+Use Swagger's `@Schema(example = "News")` on a field to supply an application value.
+For a complete request or an application error, use `@ExampleObject` in the
+`@Content` of Swagger's `@RequestBody` or `@ApiResponse`. Set `mediaType` to
+`application/vnd.api+json`. For PATCH, use the same ID in the path and the example.
+
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
 custom serializers and Java-specific validation patterns. Use Springdoc’s `OpenApiCustomizer` to
 add link constraints to one operation or `GlobalOpenApiCustomizer` to apply changes across
