@@ -6,6 +6,12 @@ import com.kazforge.jsonapi.api.JsonApi;
 import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.dialect.Dialects;
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.media.IntegerSchema;
+import io.swagger.v3.oas.models.parameters.Parameter;
+import io.swagger.v3.oas.models.parameters.PathParameter;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
@@ -20,14 +26,16 @@ import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 @SpringBootTest(
-    classes = SpringdocTestApplication.class,
+    classes = {SpringdocTestApplication.class, SpringdocHttpTest.PathOverrides.class},
     properties = "logging.level.com.kazforge.jsonapi.spring.springdoc=DEBUG",
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ExtendWith(OutputCaptureExtension.class)
@@ -173,6 +181,9 @@ class SpringdocHttpTest {
     assertEquals(
         spec.at("/paths/~1articles~1{id}/patch/requestBody"),
         group.at("/paths/~1articles~1{id}/patch/requestBody"));
+    assertEquals(
+        spec.at("/paths/~1articles~1{id}/patch/parameters"),
+        group.at("/paths/~1articles~1{id}/patch/parameters"));
     assertFalse(group.at("/paths/~1ordinary").isMissingNode());
     assertTrue(group.at("/paths/~1notes").isMissingNode());
   }
@@ -407,6 +418,64 @@ class SpringdocHttpTest {
         403);
   }
 
+  @TestConfiguration(proxyBeanMethods = false)
+  static class PathOverrides {
+    @Bean
+    OpenAPI deliveryParameters() {
+      var region = new PathParameter().name("region").schema(new IntegerSchema());
+      var alias = new Parameter().$ref("RegionId");
+      var reference = new Parameter().$ref("RegionAlias");
+      return new OpenAPI()
+          .components(
+              new Components()
+                  .addParameters("RegionId", region)
+                  .addParameters("RegionAlias", alias))
+          .path(
+              "/regions/{region}/shops/{shop}/deliveries/{id}",
+              new PathItem().addParametersItem(reference));
+    }
+  }
+
+  @Test
+  void pathParameters() throws Exception {
+    for (var resource : List.of("articles", "books", "titles", "authors")) {
+      var parameters = spec.at("/paths/~1" + resource + "~1{id}/patch/parameters");
+      assertEquals(1, parameters.size(), resource);
+      assertPathParameter(parameters.get(0), "id");
+    }
+
+    var delivery = spec.at("/paths/~1deliveries~1{id}/get/parameters");
+    assertEquals(1, delivery.size());
+    assertPathParameter(delivery.get(0), "id");
+    assertEquals("Delivery number", delivery.at("/0/description").asString());
+    var route = spec.at("/paths/~1regions~1{region}~1shops~1{shop}~1deliveries~1{id}");
+    var alias = resolve(spec, route.at("/parameters/0"));
+    var region = resolve(spec, alias);
+    assertEquals("region", region.path("name").asString());
+    assertEquals("integer", region.at("/schema/type").asString());
+    var nested = route.at("/get/parameters");
+    assertEquals(2, nested.size());
+    assertEquals(delivery.get(0), nested.get(0));
+    assertPathParameter(nested.get(1), "shop");
+    var response = exchange("GET", "/regions/42/shops/west/deliveries/7", null, 200);
+    assertEquals("7", response.at("/data/id").asString());
+  }
+
+  private void assertPathParameter(JsonNode parameter, String name) {
+    assertEquals(name, parameter.path("name").asString());
+    assertEquals("path", parameter.path("in").asString());
+    assertTrue(parameter.path("required").asBoolean());
+    assertEquals(mapper.createObjectNode().put("type", "string"), parameter.path("schema"));
+  }
+
+  @Test
+  void escapedBraceOutsideGroupDoesNotBreakProjection() throws Exception {
+    var response = exchange("GET", "/special/%7D", null, 200);
+    assertEquals("Special", response.at("/data/attributes/title").asString());
+    var group = exchange("GET", "/v3/api-docs/publishing", null, 200);
+    assertPathParameter(group.at("/paths/~1articles~1{id}/patch/parameters/0"), "id");
+  }
+
   @Test
   void patch() throws Exception {
     var patch = spec.at("/paths/~1articles~1{id}/patch");
@@ -500,6 +569,7 @@ class SpringdocHttpTest {
     var flat = exchange("GET", "/ordinary", null, 200);
     assertEquals("News", flat.path("title").asString());
     assertFalse(flat.has("data"));
+    assertFalse(spec.at("/paths/~1ordinary/get").has("parameters"));
     assertTrue(spec.at("/components/schemas/Article/properties/title").isObject());
     assertFalse(spec.at("/components/schemas/Article/properties").has("attributes"));
     assertEquals(

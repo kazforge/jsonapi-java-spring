@@ -580,8 +580,14 @@ class SpringdocTestApplication {
       return input;
     }
 
-    @GetMapping("/deliveries/{id}")
-    Delivery delivery(@PathVariable("id") String id) {
+    @GetMapping("/special/{id:\\}}")
+    @Operation(hidden = true)
+    Article special() {
+      return article("Special", null);
+    }
+
+    @GetMapping({"/deliveries/{id}", "/regions/{region}/shops/{shop}/deliveries/{id}"})
+    Delivery delivery(@Parameter(description = "Delivery number") @PathVariable("id") String id) {
       var address = new Address();
       address.postalCode = 7;
       return new Delivery(id, address, List.of(address), Map.of("home", address));

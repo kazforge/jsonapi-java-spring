@@ -3,6 +3,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.spring.boot.JsonApiWebMvcAutoConfiguration;
 import jakarta.validation.Validator;
+import org.springdoc.core.customizers.GlobalOpenApiCustomizer;
 import org.springdoc.core.customizers.GlobalOperationComponentsCustomizer;
 import org.springdoc.core.properties.SpringDocConfigProperties;
 import org.springdoc.core.service.GenericResponseService;
@@ -22,6 +23,12 @@ final class JsonApiSpringdocAutoConfiguration {
   @Bean
   GlobalOperationComponentsCustomizer jsonApiExceptionResponses(Documents documents) {
     return new Documents.ExceptionResponses(documents);
+  }
+
+  @Bean
+  GlobalOpenApiCustomizer jsonApiPathParameters(
+      SpringDocConfigProperties config, ObjectProvider<RequestMappingHandlerMapping> mappings) {
+    return new PathParameters(config, mappings);
   }
 
   @Bean
