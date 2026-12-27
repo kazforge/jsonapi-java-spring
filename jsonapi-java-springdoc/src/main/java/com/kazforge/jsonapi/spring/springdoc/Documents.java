@@ -1,14 +1,17 @@
 package com.kazforge.jsonapi.spring.springdoc;
 
 import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.core.model.JsonApiDocument;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
 import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
+import com.kazforge.jsonapi.query.QueryDiagnostic;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
 import com.kazforge.jsonapi.spring.webmvc.internal.LinkageBody;
+import com.kazforge.jsonapi.spring.webmvc.internal.ProtocolError;
 import com.kazforge.jsonapi.spring.webmvc.request.*;
 import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Json31;
@@ -41,7 +44,6 @@ import org.springframework.core.PriorityOrdered;
 import org.springframework.core.ResolvableType;
 import org.springframework.core.annotation.AnnotatedElementUtils;
 import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
@@ -451,7 +453,7 @@ record Documents(
     return media;
   }
 
-  private static void protocolErrors(
+  private void protocolErrors(
       ApiResponses responses,
       WireSchemas schemas,
       JsonApiEndpoint endpoint,
@@ -459,24 +461,34 @@ record Documents(
       boolean hasBody) {
     boolean linkage = endpoint.primaryDataContext() == PrimaryDataContext.RELATIONSHIP;
     // All matched requests pass through query parsing and Accept negotiation.
-    var statuses = EnumSet.of(HttpStatus.BAD_REQUEST, HttpStatus.NOT_ACCEPTABLE);
+    var errors = EnumSet.of(ProtocolError.INVALID_QUERY_PARAMETER, ProtocolError.NOT_ACCEPTABLE);
     if (hasBody) {
-      statuses.add(HttpStatus.UNSUPPORTED_MEDIA_TYPE);
+      errors.add(ProtocolError.UNSUPPORTED_MEDIA_TYPE);
     }
     if (!linkage && method == RequestMethod.PATCH) {
-      statuses.add(HttpStatus.CONFLICT);
+      errors.add(ProtocolError.ENDPOINT_IDENTITY_MISMATCH);
     }
     if (!linkage && method == RequestMethod.POST && !endpoint.allowClientGeneratedIds()) {
-      statuses.add(HttpStatus.FORBIDDEN);
+      errors.add(ProtocolError.CLIENT_GENERATED_ID_NOT_ALLOWED);
     }
-    for (var status : statuses) {
-      var media = new MediaType().schema(schemas.errors());
-      var content = new Content().addMediaType(JsonApi.MEDIA_TYPE, media);
-      responses.putIfAbsent(
+    for (var error : errors) {
+      var status = error.status();
+      responses.computeIfAbsent(
           Integer.toString(status.value()),
-          new io.swagger.v3.oas.models.responses.ApiResponse()
-              .description(status.getReasonPhrase())
-              .content(content));
+          code -> {
+            var example =
+                error == ProtocolError.INVALID_QUERY_PARAMETER
+                    ? ProtocolError.invalidQuery(QueryDiagnostic.INVALID_INCLUDE_SYNTAX, "include")
+                    : error.error();
+            var document = runtime.documents().write(JsonApiDocument.withError(example));
+            var media =
+                new MediaType()
+                    .schema(schemas.errors())
+                    .example(Json31.mapper().readTree(document));
+            return new io.swagger.v3.oas.models.responses.ApiResponse()
+                .description(status.getReasonPhrase())
+                .content(new Content().addMediaType(JsonApi.MEDIA_TYPE, media));
+          });
     }
   }
 

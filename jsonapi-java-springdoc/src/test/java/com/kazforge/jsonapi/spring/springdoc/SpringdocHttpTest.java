@@ -411,11 +411,13 @@ class SpringdocHttpTest {
         "/articles",
         "{\"data\":{\"type\":\"articles\",\"attributes\":{\"title\":\"Hello\",\"rating\":3,\"code\":\"ABC\"}}}",
         201);
-    exchange(
-        "POST",
-        "/articles",
-        "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
-        403);
+    var forbidden =
+        exchange(
+            "POST",
+            "/articles",
+            "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
+            403);
+    assertErrorExample("/paths/~1articles/post/responses/403", forbidden);
   }
 
   @TestConfiguration(proxyBeanMethods = false)
@@ -489,8 +491,14 @@ class SpringdocHttpTest {
     var patch = spec.at("/paths/~1articles~1{id}/patch");
     assertEquals("Edit an article", patch.path("description").asString());
     assertEquals("Identity conflict", patch.at("/responses/409/description").asString());
+    var conflict = jsonApi(patch.at("/responses/409"));
+    assertFalse(conflict.has("example"));
     assertEquals(
-        "42", jsonApi(patch.path("requestBody")).at("/examples/edit/value/data/id").asString());
+        "Article ID mismatch", conflict.at("/examples/conflict/value/errors/0/title").asString());
+    var edit = jsonApi(patch.path("requestBody")).at("/examples/edit/value");
+    assertEquals("42", edit.at("/data/id").asString());
+    checkPayload("/paths/~1articles~1{id}/patch/requestBody", edit, true);
+    exchange("PATCH", "/articles/42", edit.toString(), 200);
     assertTrue(payload("/paths/~1articles~1{id}/patch/responses/200").isObject());
     var attrs = payload("/paths/~1articles~1{id}/patch/requestBody").at("/properties/attributes");
     assertFalse(attrs.has("required"));
@@ -721,6 +729,7 @@ class SpringdocHttpTest {
     assertEquals("string", item.at("/status/type").asString());
     assertFalse(item.has("additionalMembers"));
     assertFalse(errors.at("/properties").has("envelope"));
+    assertFalse(errors.at("/properties/errors").has("maxItems"));
     for (String path :
         List.of(
             "articles/post/responses/403",
@@ -738,6 +747,7 @@ class SpringdocHttpTest {
     assertFalse(spec.at("/paths/~1denied/get/responses").has("200"));
     assertFalse(spec.at("/paths/~1unavailable/get/responses").has("503"));
     assertEquals(1, spec.at("/paths/~1ordinary/get/responses").size());
+    assertFalse(jsonApi(spec.at("/paths/~1denied/get/responses/403")).has("example"));
     var denied = exchange("GET", "/denied", null, 403);
     checkPayload("/paths/~1denied/get/responses/403", denied, true);
     assertEquals("PRIVATE", denied.at("/errors/0/code").asString());
@@ -749,16 +759,29 @@ class SpringdocHttpTest {
     assertEquals(
         links, spec.at("/components/schemas/JsonApi.Article.ResponseResource/properties/links"));
     exchange("GET", "/unavailable", null, 503);
-    exchange("GET", "/author", null, 406);
-    exchange("POST", "/articles", "{}", 415);
-    var conflict =
-        exchange("PATCH", "/articles/42", "{\"data\":{\"type\":\"articles\",\"id\":\"43\"}}", 409);
-    assertEquals("409", conflict.at("/errors/0/status").asString());
+    assertErrorExample(
+        "/paths/~1articles/get/responses/400",
+        exchange("GET", "/articles?include=author..name", null, 400));
+    assertErrorExample("/paths/~1author/get/responses/406", exchange("GET", "/author", null, 406));
+    assertErrorExample(
+        "/paths/~1articles/post/responses/415", exchange("POST", "/articles", "{}", 415));
+    assertErrorExample(
+        "/paths/~1books~1{id}/patch/responses/409",
+        exchange("PATCH", "/books/1", "{\"data\":{\"type\":\"books\",\"id\":\"2\"}}", 409));
+  }
+
+  private void assertErrorExample(String path, JsonNode response) {
+    var example = jsonApi(spec.at(path)).path("example");
+    assertEquals(response, example, path);
+    assertEquals(1, example.path("errors").size());
+    checkPayload(path, example, true);
   }
 
   @Test
   void overridesAndGaps() throws Exception {
     assertReference("JsonApi.ErrorDocument", spec.at("/paths/~1unsupported/post/responses/400"));
+    assertFalse(jsonApi(spec.at("/paths/~1unsupported/post/responses/400")).has("example"));
+    assertFalse(spec.at("/paths/~1unsupported/post/responses").has("415"));
     var fallback = spec.at("/paths/~1unsupported/post/requestBody/content");
     assertTrue(fallback.has("application/json"));
     assertFalse(fallback.has(JsonApi.MEDIA_TYPE));

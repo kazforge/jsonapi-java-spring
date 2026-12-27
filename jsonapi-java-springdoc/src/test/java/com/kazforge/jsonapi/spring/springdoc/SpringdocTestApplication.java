@@ -607,7 +607,19 @@ class SpringdocTestApplication {
                             @ExampleObject(
                                 name = "edit",
                                 value = "{\"data\":{\"type\":\"articles\",\"id\":\"42\"}}"))))
-    @ApiResponse(responseCode = "409", description = "Identity conflict")
+    @ApiResponse(
+        responseCode = "409",
+        description = "Identity conflict",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                examples =
+                    @ExampleObject(
+                        name = "conflict",
+                        value =
+                            """
+                            {"errors":[{"title":"Article ID mismatch"}]}
+                            """)))
     Article patch(@Validated(Update.class) @RequestBody Changes changes) {
       return article(
           changes.headline() == null ? "News" : changes.headline(),

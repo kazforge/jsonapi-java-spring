@@ -129,43 +129,28 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
           failure(ProtocolError.RESOURCE_BINDING_FAILED);
       case MethodArgumentTypeMismatchException ignored -> failure(ProtocolError.INVALID_ARGUMENT);
       case HttpMediaTypeNotAcceptableException media ->
-          mediaFailure(ProtocolError.NOT_ACCEPTABLE, HttpHeaders.ACCEPT, media.getHeaders());
+          mediaFailure(ProtocolError.NOT_ACCEPTABLE, media.getHeaders());
       case HttpMediaTypeNotSupportedException media ->
-          mediaFailure(
-              ProtocolError.UNSUPPORTED_MEDIA_TYPE, HttpHeaders.CONTENT_TYPE, media.getHeaders());
+          mediaFailure(ProtocolError.UNSUPPORTED_MEDIA_TYPE, media.getHeaders());
       case ResponseStatusException declared
           when HttpStatus.FORBIDDEN.equals(declared.getStatusCode())
               && declared.getCause() instanceof JsonApiMappingException mapping
               && mapping.diagnostic() == MappingDiagnostic.CLIENT_GENERATED_ID_NOT_ALLOWED ->
-          diagnosticFailure(
-              HttpStatus.FORBIDDEN,
-              mapping.diagnostic(),
-              "Client-generated IDs are not allowed",
-              ErrorSource.builder().pointer("/data/id").build());
+          failure(ProtocolError.CLIENT_GENERATED_ID_NOT_ALLOWED);
       case ErrorResponse declared -> statusFailure(declared.getStatusCode(), declared.getHeaders());
       default -> annotatedFailure(exception);
     };
   }
 
   private static ProtocolFailure queryFailure(JsonApiQueryException query) {
-    String parameter = query.parameterName();
-    return diagnosticFailure(
+    return new ProtocolFailure(
         HttpStatus.BAD_REQUEST,
-        query.diagnostic(),
-        "Invalid query parameter",
-        parameter == null ? null : ErrorSource.ofParameter(parameter));
+        ProtocolError.invalidQuery(query.diagnostic(), query.parameterName()));
   }
 
   private static ProtocolFailure documentFailure(JsonApiDocumentReadException read) {
     if (read.ruleCode() == ValidationRuleCode.ENDPOINT_IDENTITY_MISMATCH) {
-      HttpStatus status = HttpStatus.CONFLICT;
-      return new ProtocolFailure(
-          status,
-          ErrorObject.builder()
-              .status(Integer.toString(status.value()))
-              .code(ValidationRuleCode.ENDPOINT_IDENTITY_MISMATCH.name())
-              .title("Resource identity conflicts with endpoint")
-              .build());
+      return failure(ProtocolError.ENDPOINT_IDENTITY_MISMATCH);
     }
     return diagnosticFailure(
         HttpStatus.BAD_REQUEST, read.category(), "Invalid JSON:API document", null);
@@ -200,12 +185,8 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
     return new ProtocolFailure(error.status(), error.error());
   }
 
-  private static ProtocolFailure mediaFailure(
-      ProtocolError error, String header, HttpHeaders headers) {
-    return new ProtocolFailure(
-        error.status(),
-        JsonApiErrorResponse.of(error.error(ErrorSource.builder().header(header).build())),
-        headers);
+  private static ProtocolFailure mediaFailure(ProtocolError error, HttpHeaders headers) {
+    return new ProtocolFailure(error.status(), JsonApiErrorResponse.of(error.error()), headers);
   }
 
   private static @Nullable ProtocolFailure annotatedFailure(Exception exception) {
