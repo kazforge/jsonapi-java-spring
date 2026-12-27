@@ -2,6 +2,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+import com.kazforge.jsonapi.diagnostic.JsonApiMappingException;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
@@ -331,7 +332,17 @@ record Documents(
     if (errorsOnly || responses.keySet().stream().noneMatch(code -> successBody(code, type))) {
       return schemas::errors;
     }
-    return linkage ? () -> schemas.linkage(type.getType()) : schemas.response(type);
+    if (linkage) {
+      return () -> schemas.linkage(type.getType());
+    }
+    try {
+      return schemas.response(type);
+    } catch (UnsupportedOperationException | JsonApiMappingException ex) {
+      // Missing query metadata matters only if merge needs an inferred response schema.
+      return () -> {
+        throw ex;
+      };
+    }
   }
 
   private static boolean successBody(String code, ResolvableType type) {

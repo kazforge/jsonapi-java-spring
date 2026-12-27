@@ -902,6 +902,17 @@ class SpringdocTestApplication {
       return articleWithAuthor("Draft");
     }
 
+    @PostMapping("/custom")
+    @ApiResponse(
+        responseCode = "200",
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(type = "object", description = "Custom result")))
+    Object createCustom(@RequestBody NewArticle input) {
+      return article(input.title(), null);
+    }
+
     @GetMapping("/customized")
     ResponseEntity<Article> customized() {
       return ResponseEntity.ok(article("News", "Draft"));

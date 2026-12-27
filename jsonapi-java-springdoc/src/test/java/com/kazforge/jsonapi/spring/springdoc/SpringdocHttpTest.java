@@ -811,6 +811,26 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void customResponseWithoutResourceMetadataKeepsRequestAndErrors() throws Exception {
+    var operation = spec.at("/paths/~1custom/post");
+    assertEquals(
+        "Custom result",
+        jsonApi(operation.at("/responses/200")).at("/schema/description").asString());
+    assertFalse(operation.has("parameters"));
+    for (var status : List.of("400", "406", "415")) {
+      assertReference("JsonApi.ErrorDocument", operation.at("/responses/" + status));
+    }
+    var body =
+        """
+        {"data":{"type":"articles","attributes":{"title":"Hello"}}}
+        """;
+    checkPayload("/paths/~1custom/post/requestBody", mapper.readTree(body), true);
+    var result = exchange("POST", "/custom", body, 200);
+    assertEquals("Hello", result.at("/data/attributes/title").asString());
+    exchange("POST", "/custom", "{\"title\":\"Hello\"}", 400);
+  }
+
+  @Test
   void explicitSchemasAndRequiredMode() {
     var customSuccess = spec.at("/paths/~1custom-success-schema/get/responses/200");
     assertEquals("Application-owned article schema", customSuccess.path("description").asString());

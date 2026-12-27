@@ -257,10 +257,16 @@ final class WireSchemas {
     var root = resource(resolve(type, RESOURCE_WRITE), type.toClass(), null);
     var included = includedResources(root);
     collectionResponse = many;
+    addFieldset(root);
+    included.forEach(this::addFieldset);
     if (!included.isEmpty()) {
       standardQueryNames.add("include");
     }
     return () -> responseDocument(root, included, many, nullable, envelope);
+  }
+
+  private void addFieldset(Resource resource) {
+    standardQueryNames.add("fields[" + resource.description().resourceType() + "]");
   }
 
   private Schema<Object> responseDocument(
@@ -351,9 +357,6 @@ final class WireSchemas {
         description.relationships().stream()
             .filter(link -> properties.visible(link.name()))
             .toList();
-    if (description.use() == RESOURCE_WRITE) {
-      standardQueryNames.add("fields[" + description.resourceType() + "]");
-    }
     return new Resource(model, description, properties, visible);
   }
 
