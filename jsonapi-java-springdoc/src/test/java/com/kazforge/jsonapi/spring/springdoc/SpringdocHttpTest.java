@@ -411,13 +411,6 @@ class SpringdocHttpTest {
         "/articles",
         "{\"data\":{\"type\":\"articles\",\"attributes\":{\"title\":\"Hello\",\"rating\":3,\"code\":\"ABC\"}}}",
         201);
-    var forbidden =
-        exchange(
-            "POST",
-            "/articles",
-            "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
-            403);
-    assertErrorExample("/paths/~1articles/post/responses/403", forbidden);
   }
 
   @TestConfiguration(proxyBeanMethods = false)
@@ -759,9 +752,20 @@ class SpringdocHttpTest {
     assertEquals(
         links, spec.at("/components/schemas/JsonApi.Article.ResponseResource/properties/links"));
     exchange("GET", "/unavailable", null, 503);
+  }
+
+  @Test
+  void protocolExamplesMatchHttpResponses() throws Exception {
     assertErrorExample(
         "/paths/~1articles/get/responses/400",
         exchange("GET", "/articles?include=author..name", null, 400));
+    var forbidden =
+        exchange(
+            "POST",
+            "/articles",
+            "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":{\"title\":\"Hi\"}}}",
+            403);
+    assertErrorExample("/paths/~1articles/post/responses/403", forbidden);
     assertErrorExample("/paths/~1author/get/responses/406", exchange("GET", "/author", null, 406));
     assertErrorExample(
         "/paths/~1articles/post/responses/415", exchange("POST", "/articles", "{}", 415));
