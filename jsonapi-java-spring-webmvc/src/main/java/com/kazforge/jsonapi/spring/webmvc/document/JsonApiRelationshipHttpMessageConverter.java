@@ -14,6 +14,7 @@ import com.kazforge.jsonapi.spring.webmvc.internal.MutationRepresentation;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.lang.reflect.Type;
 import java.util.List;
 import java.util.Objects;
@@ -109,8 +110,10 @@ public final class JsonApiRelationshipHttpMessageConverter
   }
 
   private static HttpMessageConversionException bindingFailure(RuntimeException failure) {
-    LOGGER.log(
-        System.Logger.Level.WARNING, "JSON:API relationship request binding failed", failure);
+    if (!(failure instanceof UncheckedIOException)) {
+      LOGGER.log(
+          System.Logger.Level.WARNING, "JSON:API relationship request binding failed", failure);
+    }
     return new HttpMessageConversionException("Relationship request binding failed", failure);
   }
 
