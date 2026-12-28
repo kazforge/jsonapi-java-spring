@@ -1,6 +1,7 @@
 package com.kazforge.jsonapi.spring.webmvc.internal;
 
 import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.core.aggregate.ValidationContext;
 import com.kazforge.jsonapi.core.model.JsonApiDocument;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
@@ -41,6 +42,17 @@ public final class JsonApiBodyWriter {
       HttpHeaders statusHeaders,
       HttpServletResponse response)
       throws IOException {
+    writeDocument(runtime, document, null, status, statusHeaders, response);
+  }
+
+  public static void writeDocument(
+      JsonApi runtime,
+      JsonApiDocument document,
+      @Nullable ValidationContext context,
+      int status,
+      HttpHeaders statusHeaders,
+      HttpServletResponse response)
+      throws IOException {
     Objects.requireNonNull(document, "document");
     if (status < 100 || status > 599) {
       throw new IllegalArgumentException("HTTP status must be between 100 and 599");
@@ -51,7 +63,7 @@ public final class JsonApiBodyWriter {
 
     byte[] body;
     try {
-      body = serialize(runtime, document);
+      body = serialize(runtime, document, context);
     } catch (RuntimeException failure) {
       LOGGER.log(System.Logger.Level.WARNING, "JSON:API response serialization failed", failure);
       status = ProtocolError.RESPONSE_SERIALIZATION_FAILED.status().value();
@@ -60,7 +72,8 @@ public final class JsonApiBodyWriter {
         body =
             serialize(
                 runtime,
-                JsonApiDocument.withError(ProtocolError.RESPONSE_SERIALIZATION_FAILED.error()));
+                JsonApiDocument.withError(ProtocolError.RESPONSE_SERIALIZATION_FAILED.error()),
+                null);
       } catch (RuntimeException errorFailure) {
         LOGGER.log(
             System.Logger.Level.WARNING, "JSON:API error serialization failed", errorFailure);
@@ -86,8 +99,13 @@ public final class JsonApiBodyWriter {
     }
   }
 
-  private static byte[] serialize(JsonApi runtime, JsonApiDocument document) {
-    return runtime.documents().write(document).getBytes(StandardCharsets.UTF_8);
+  private static byte[] serialize(
+      JsonApi runtime, JsonApiDocument document, @Nullable ValidationContext context) {
+    String json =
+        context == null
+            ? runtime.documents().write(document)
+            : runtime.documents().write(document, context);
+    return json.getBytes(StandardCharsets.UTF_8);
   }
 
   private static HttpHeaders resetOutput(HttpServletResponse response, int status) {
