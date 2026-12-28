@@ -7,6 +7,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.kazforge.jsonapi.api.JsonApi;
 import com.kazforge.jsonapi.core.aggregate.ValidationContext;
 import com.kazforge.jsonapi.core.model.ErrorObject;
+import com.kazforge.jsonapi.core.model.JsonApiDocument;
 import com.kazforge.jsonapi.core.model.Meta;
 import com.kazforge.jsonapi.core.model.ResourceIdentifier;
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
@@ -32,6 +33,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockServletContext;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -347,19 +349,34 @@ class RelationshipIntegrationTest {
         .andExpect(status().isOk());
   }
 
-  @Test
-  void advancedDocumentTransportRetainsApplicationOwnedIncludeSupport() throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"GET", "PATCH"})
+  void advancedRelationshipResponseIncludesLinksAndRelatedResource(String method) throws Exception {
     var response =
-        mvc.perform(post("/linkage/advanced?include=person"))
+        mvc.perform(request(method, "/articles/42/relationships/author?include=author"))
             .andExpect(status().isOk())
             .andExpect(content().contentType(JSON_API))
+            .andExpect(header().string("Vary", "Accept"))
             .andReturn()
             .getResponse();
     var body = MAPPER.readTree(response.getContentAsByteArray());
+    assertEquals("people", body.at("/data/type").asString());
+    assertEquals("7", body.at("/data/id").asString());
     assertEquals(1, body.path("included").size());
-    assertEquals("1", body.at("/included/0/id").asString());
+    assertEquals("7", body.at("/included/0/id").asString());
     assertEquals("application", body.at("/meta/source").asString());
-    assertEquals("/linkage/advanced", body.at("/links/self").asString());
+    assertEquals("/articles/42/relationships/author", body.at("/links/self").asString());
+    assertEquals("/articles/42/author", body.at("/links/related").asString());
+  }
+
+  @Test
+  void defaultDocumentWriterRejectsTopLevelRelatedLink() throws Exception {
+    var advanced = context.getBean(AdvancedController.class);
+    var response = new MockHttpServletResponse();
+    advanced.writer.write(advanced.document, 200, response);
+    assertEquals(500, response.getStatus());
+    var body = MAPPER.readTree(response.getContentAsByteArray());
+    assertEquals("RESPONSE_SERIALIZATION_FAILED", body.at("/errors/0/code").asString());
   }
 
   private static MockHttpServletRequestBuilder request(String method, String path) {
@@ -500,29 +517,31 @@ class RelationshipIntegrationTest {
   @RestController
   @JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)
   static class AdvancedController {
-    private final JsonApi runtime;
+    private static final ValidationContext RELATIONSHIP =
+        ValidationContext.defaults().withPrimaryDataContext(PrimaryDataContext.RELATIONSHIP);
+    private final JsonApiDocumentResponseWriter writer;
+    private final JsonApiDocument document;
 
     AdvancedController(JsonApi runtime) {
-      this.runtime = runtime;
-    }
-
-    @PostMapping("/linkage/advanced")
-    void advanced(HttpServletResponse response) throws IOException {
-      // This application explicitly owns include support and builds the advanced representation.
-      var document =
+      writer = new JsonApiDocumentResponseWriter(runtime);
+      document =
           runtime
               .documents()
               .read(
                   """
-                  {"data":{"type":"people","id":"1"},
-                   "links":{"self":"/linkage/advanced"},"meta":{"source":"application"},
-                   "included":[{"type":"people","id":"1","attributes":{"name":"A"}}]}
+                  {"data":{"type":"people","id":"7"},
+                   "links":{"self":"/articles/42/relationships/author","related":"/articles/42/author"},
+                   "meta":{"source":"application"},
+                   "included":[{"type":"people","id":"7","attributes":{"name":"Ada"}}]}
                   """,
-                  DocumentReadContext.of(
-                      ValidationContext.defaults()
-                          .withPrimaryDataContext(PrimaryDataContext.RELATIONSHIP),
-                      PrimaryDataKind.RESOURCE_IDENTIFIER));
-      new JsonApiDocumentResponseWriter(runtime).write(document, 200, response);
+                  DocumentReadContext.of(RELATIONSHIP, PrimaryDataKind.RESOURCE_IDENTIFIER));
+    }
+
+    @RequestMapping(
+        path = "/articles/42/relationships/author",
+        method = {RequestMethod.GET, RequestMethod.PATCH})
+    void author(HttpServletResponse response) throws IOException {
+      writer.write(document, RELATIONSHIP, 200, response);
     }
   }
 }

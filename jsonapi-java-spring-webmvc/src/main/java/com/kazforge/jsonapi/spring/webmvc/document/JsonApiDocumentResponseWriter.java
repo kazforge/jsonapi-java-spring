@@ -1,6 +1,7 @@
 package com.kazforge.jsonapi.spring.webmvc.document;
 
 import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.core.aggregate.ValidationContext;
 import com.kazforge.jsonapi.core.model.JsonApiDocument;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import jakarta.servlet.http.HttpServletResponse;
@@ -29,5 +30,14 @@ public final class JsonApiDocumentResponseWriter {
   public void write(JsonApiDocument document, int status, HttpServletResponse response)
       throws IOException {
     JsonApiBodyWriter.writeDocument(runtime, document, status, HttpHeaders.EMPTY, response);
+  }
+
+  /** Use a relationship context for documents with a top-level {@code links.related}. */
+  public void write(
+      JsonApiDocument document, ValidationContext context, int status, HttpServletResponse response)
+      throws IOException {
+    Objects.requireNonNull(context, "context");
+    JsonApiBodyWriter.writeDocument(
+        runtime, document, context, status, HttpHeaders.EMPTY, response);
   }
 }

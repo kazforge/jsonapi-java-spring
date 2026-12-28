@@ -197,9 +197,21 @@ An empty to-many `GET` returns `200 OK` with `{"data":[]}`. Mutation handlers ma
   before handler invocation, including optional-body requests and HTTP 204 responses. The error is
   `DISALLOWED_INCLUDE_PATH` with `include` as `source.parameter`. Omission and `include=` both
   allow linkage mutations.
-- **Advanced relationship documents:** When a relationship endpoint must return top-level `links`,
-  `meta`, or `included` resources, write a Core `JsonApiDocument` directly with
-  `JsonApiDocumentResponseWriter` (see
-  [Configuration](configuration.md#advanced-document-responses)).
+
+## Return linkage with links and metadata
+
+For top-level `links`, `meta`, or `included` resources, write a Core `JsonApiDocument` with
+[`JsonApiDocumentResponseWriter`](configuration.md#advanced-document-responses). To return
+`links.related` alongside `links.self`, pass the relationship context explicitly. Without it,
+Core applies resource rules and rejects `links.related`.
+
+```java
+import com.kazforge.jsonapi.core.aggregate.ValidationContext;
+import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
+
+var context = ValidationContext.defaults()
+    .withPrimaryDataContext(PrimaryDataContext.RELATIONSHIP);
+writer.write(document, context, 200, response);
+```
 
 **Next:** [Validate requests and return domain errors](validation-and-errors.md).

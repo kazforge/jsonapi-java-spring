@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import com.kazforge.jsonapi.api.*;
+import com.kazforge.jsonapi.core.aggregate.ValidationContext;
 import com.kazforge.jsonapi.core.model.*;
 import com.kazforge.jsonapi.core.validation.DocumentUsage;
 import com.kazforge.jsonapi.core.validation.EndpointIdentity;
@@ -597,6 +598,9 @@ class JsonApiProtocolTest {
     assertEquals(409, response.getStatus());
     assertTrue(response.getHeaders("Vary").contains("Accept-Encoding"));
     assertTrue(response.getContentAsString().contains("\"jsonapi\""));
+    writer.write(document, ValidationContext.defaults(), 200, response);
+    assertEquals(500, response.getStatus());
+    assertEquals("RESPONSE_SERIALIZATION_FAILED", runtime.error().code());
     runtime.failures = 1;
     writer.write(document, 200, response);
     assertEquals(500, response.getStatus());
