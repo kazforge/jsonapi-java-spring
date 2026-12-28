@@ -139,6 +139,13 @@ class SpringdocTestApplication {
     public @Nullable List<@Positive Integer> codes;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<@Size(min = 2, max = 2) String> initials;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<@Pattern(regexp = "[a-z]+", flags = Pattern.Flag.CASE_INSENSITIVE) String>
+        aliases;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
     public @Nullable List<@Positive Integer> ratings;
 
@@ -158,6 +165,7 @@ class SpringdocTestApplication {
   public record DeliveryChanges(
       @JsonApiId String id,
       @JsonApiAttribute PatchPresence<List<Address>> stops,
+      @JsonApiAttribute PatchPresence<List<@Min(10) @Min(2) @Max(20) @Max(30) Integer>> weights,
       @JsonApiAttribute
           PatchPresence<List<@Positive @Max(value = 0, groups = Create.class) Integer>> scores,
       @JsonApiAttribute @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))

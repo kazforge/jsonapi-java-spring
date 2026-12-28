@@ -256,17 +256,35 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void patchUsesTheTightestItemBounds() throws Exception {
+    for (var weights : List.of("[10,20]", "[9]", "[21]")) {
+      var request =
+          """
+          {"data":{"type":"deliveries","id":"1","attributes":{"weights":%s}}}
+          """
+              .formatted(weights);
+      boolean valid = weights.equals("[10,20]");
+      exchange("PATCH", "/deliveries/1", request, valid ? 200 : 400);
+      checkPayload("/paths/~1deliveries~1{id}/patch/requestBody", mapper.readTree(request), valid);
+    }
+  }
+
+  @Test
   void writeOnlyListItemsUseDeserializationMetadata() throws Exception {
     var path = "/paths/~1deliveries/post/requestBody";
     var body =
         """
         {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,%s}}}}
         """;
-    for (var value : List.of("[1]", "[0]")) {
-      var request = body.formatted("\"codes\":" + value);
-      boolean valid = value.equals("[1]");
-      exchange("POST", "/deliveries", request, valid ? 200 : 400);
-      checkPayload(path, mapper.readTree(request), valid);
+    for (var field : List.of("\"codes\":[1]", "\"initials\":[\"😀\"]", "\"aliases\":[\"ABC\"]")) {
+      var request = body.formatted(field);
+      exchange("POST", "/deliveries", request, 200);
+      checkPayload(path, mapper.readTree(request), true);
+    }
+    for (var field : List.of("\"codes\":[0]", "\"initials\":[\"\"]", "\"initials\":[\"abc\"]")) {
+      var request = body.formatted(field);
+      exchange("POST", "/deliveries", request, 400);
+      checkPayload(path, mapper.readTree(request), false);
     }
     var overridden = body.formatted("\"ratings\":[0]");
     exchange("POST", "/deliveries", overridden, 400);

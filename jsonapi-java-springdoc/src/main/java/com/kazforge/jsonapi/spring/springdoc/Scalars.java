@@ -254,7 +254,7 @@ final class Scalars {
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
         if (projectItems && value.getItems() != null) {
-          applyItemConstraints(value.getItems(), active(items, groups), resolver, attribute.name());
+          resolver.applyItemConstraints(value.getItems(), active(items, groups), attribute.name());
           // Keep the native array's access markers and other property annotations.
           return Objects.requireNonNullElse(source, value).items(value.getItems());
         }
@@ -263,17 +263,6 @@ final class Scalars {
     } while (variants.addAll(conflicts));
     notes.add(attribute.name() + ": conflicting component requires an application schema");
     return new Schema<>();
-  }
-
-  private void applyItemConstraints(
-      Schema<?> items, List<Annotation> constraints, AttributeResolver resolver, String name) {
-    for (var constraint : constraints) {
-      if (constraint instanceof Size || constraint instanceof Pattern) {
-        apply(items, constraint, name, notes);
-      } else {
-        resolver.applyItemConstraint(items, constraint);
-      }
-    }
   }
 
   static boolean replacesItems(@Nullable ArraySchema array) {
@@ -429,7 +418,7 @@ final class Scalars {
     return scalar;
   }
 
-  private static List<Annotation> active(
+  static List<Annotation> active(
       @Nullable PropertyDescriptor property, boolean tracked, Class<?>... groups) {
     if (property == null) {
       return List.of();
@@ -463,8 +452,7 @@ final class Scalars {
     }
   }
 
-  private static void apply(
-      Schema<?> schema, Annotation constraint, String name, Set<String> notes) {
+  static void apply(Schema<?> schema, Annotation constraint, String name, Set<String> notes) {
     switch (constraint) {
       case NotNull ignored -> {
         // Non-nullness is reflected through the required flag.
