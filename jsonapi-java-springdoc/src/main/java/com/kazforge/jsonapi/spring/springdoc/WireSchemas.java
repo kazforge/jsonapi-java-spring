@@ -371,7 +371,7 @@ final class WireSchemas {
     result.addProperty("type", literal(description.resourceType())).addRequiredItem("type");
     // Client ID policy applies even when the DTO has no mapped identity.
     if (!create || allowId) {
-      result.addProperty("id", typedSchema(STRING_TYPE));
+      result.addProperty("id", Scalars.identifier(resource.model(), description));
     } else {
       result.setNot(new Schema<>().required(List.of("id")));
     }
@@ -417,7 +417,11 @@ final class WireSchemas {
       if (!patch && properties.required(relationship.name(), nonNull)) {
         relationships.addRequiredItem(relationship.name());
       }
-      var id = identifier(literal(relationship.targetType()), !relationship.toMany() && !nonNull);
+      var id =
+          identifier(
+              literal(relationship.targetType()),
+              targetId(relationship, use),
+              !relationship.toMany() && !nonNull);
       id.setAdditionalProperties(false);
       var data = id;
       if (relationship.toMany()) {
@@ -433,6 +437,25 @@ final class WireSchemas {
       relationships.addProperty(relationship.name(), rel);
     }
     return relationships;
+  }
+
+  private Schema<?> targetId(Linkage relationship, Use use) {
+    var target = relationship.targetHint();
+    if (target == null) {
+      return typedSchema(STRING_TYPE);
+    }
+    // Core reads references through the target's create mapping, including on typed PATCH.
+    var targetUse = use == RESOURCE_WRITE ? RESOURCE_WRITE : CREATE_READ;
+    ResourceDescription description;
+    try {
+      description = resolve(ResolvableType.forClass(target), targetUse);
+    } catch (JsonApiMappingException
+        | IllegalArgumentException
+        | UnsupportedOperationException ignored) {
+      // An unavailable target mapping does not invalidate the source's linkage.
+      return typedSchema(STRING_TYPE);
+    }
+    return Scalars.identifier(target, description);
   }
 
   Schema<Object> errors() {
@@ -532,7 +555,7 @@ final class WireSchemas {
     if (!many && !nullable && type != ResourceIdentifier.class) {
       throw new UnsupportedOperationException("Unsupported relationship response");
     }
-    var id = identifier(typedSchema(STRING_TYPE), nullable);
+    var id = identifier(typedSchema(STRING_TYPE), typedSchema(STRING_TYPE), nullable);
     id.addPatternProperty("^@", new Schema<>());
     id.setAdditionalProperties(false);
     id.addProperty("lid", typedSchema(STRING_TYPE));
@@ -549,13 +572,13 @@ final class WireSchemas {
     return nullable ? "Nullable" : "";
   }
 
-  private static Schema<Object> identifier(Schema<?> type, boolean nullable) {
+  private static Schema<Object> identifier(Schema<?> type, Schema<?> value, boolean nullable) {
     var id = typedSchema(OBJECT_TYPE);
     if (nullable) {
       id.addType("null");
     }
     id.addProperty("type", type).addRequiredItem("type");
-    id.addProperty("id", typedSchema(STRING_TYPE)).addRequiredItem("id");
+    id.addProperty("id", value).addRequiredItem("id");
     return id;
   }
 

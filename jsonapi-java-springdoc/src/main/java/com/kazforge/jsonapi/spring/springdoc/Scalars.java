@@ -3,6 +3,7 @@ package com.kazforge.jsonapi.spring.springdoc;
 import static com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.*;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription;
 import com.kazforge.jsonapi.patch.PatchPresence;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverterContext;
@@ -57,11 +58,7 @@ final class Scalars {
 
   Scalars(
       Class<?> model, @Nullable MethodParameter input, Validator validator, WireSchemas schemas) {
-    var mapper = Json31.mapper();
-    mapper
-        ._serializationContext()
-        .introspectBeanDescription(mapper.constructType(model))
-        .findProperties()
+    properties(model, Use.RESOURCE_WRITE)
         .forEach(property -> {
           properties.put(property.getInternalName(), property);
           var override = schema(property.getPrimaryMember());
@@ -75,6 +72,31 @@ final class Scalars {
     bean = validator.getConstraintsForClass(model);
     groups = validationGroups(input);
     resolved = SingletonSupplier.of(() -> nativeModels.resolve(new AnnotatedType(model)));
+  }
+
+  private static List<BeanPropertyDefinition> properties(Class<?> model, Use use) {
+    var mapper = Json31.mapper();
+    var context =
+        use == Use.RESOURCE_WRITE
+            ? mapper._serializationContext()
+            : mapper._deserializationContext();
+    return context.introspectBeanDescription(mapper.constructType(model)).findProperties();
+  }
+
+  static Schema<?> identifier(Class<?> model, ResourceDescription description) {
+    // Apply the declaration to the wire string. The Java type cannot tell us how the ID is encoded.
+    var id = WireSchemas.typedSchema("string");
+    var identifier = description.identifier();
+    if (identifier == null) {
+      return id;
+    }
+    for (var property : properties(model, description.use())) {
+      if (identifier.logicalName().equals(property.getInternalName())) {
+        var override = schema(property.getPrimaryMember());
+        return AnnotationsUtils.getSchemaFromAnnotation(override, null, null, true, id).orElse(id);
+      }
+    }
+    return id;
   }
 
   static Class<?>[] validationGroups(@Nullable MethodParameter input) {
@@ -311,12 +333,7 @@ final class Scalars {
   }
 
   private static boolean hasPresenceMembers(Class<?> type) {
-    var mapper = Json31.mapper();
-    return mapper
-        ._serializationContext()
-        .introspectBeanDescription(mapper.constructType(type))
-        .findProperties()
-        .stream()
+    return properties(type, Use.RESOURCE_WRITE).stream()
         .anyMatch(property -> property.getRawPrimaryType() == PatchPresence.class);
   }
 

@@ -80,6 +80,10 @@ For a complete request or an application error, use `@ExampleObject` in the
 `@Content` of Swagger's `@RequestBody` or `@ApiResponse`. Set `mediaType` to
 `application/vnd.api+json`. For PATCH, use the same ID in the path and the example.
 
+Put `@Schema` on the `@JsonApiId` property to describe `data.id` and give example values.
+Typed relationships use the target's ID metadata when available. IDs are strings.
+Declare `format = "uuid"` only if your application sends UUIDs in that format.
+
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
 custom serializers and Java-specific validation patterns. Use Springdoc’s `OpenApiCustomizer` to
 add link constraints to one operation or `GlobalOpenApiCustomizer` to apply changes across
