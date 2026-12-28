@@ -106,6 +106,7 @@ class SpringdocHttpTest {
         log.lines()
             .anyMatch(line -> line.contains("DEBUG") && line.contains("property codec or format")));
     assertTrue(log.contains("verify Email"));
+    assertTrue(log.contains("labels: use @Schema to document this Java pattern"));
   }
 
   JsonNode exchange(String method, String path, @Nullable String body, int expected)
@@ -222,6 +223,72 @@ class SpringdocHttpTest {
         payload("/paths/~1contacts/post/requestBody")
             .at("/properties/attributes/properties/scores/items");
     assertEquals("Contact score", items.path("description").asString());
+  }
+
+  @Test
+  void patchValidatesSuppliedListItems() throws Exception {
+    var path = "/paths/~1deliveries~1{id}/patch/requestBody";
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":%s}}
+        """;
+    for (var attributes :
+        List.of(
+            "{}",
+            "{\"labels\":[\"ABC\"]}",
+            "{\"scores\":null,\"ratings\":null}",
+            "{\"scores\":[1],\"ratings\":[1]}")) {
+      var request = body.formatted(attributes);
+      exchange("PATCH", "/deliveries/1", request, 200);
+      checkPayload(path, mapper.readTree(request), true);
+    }
+    var invalid = body.formatted("{\"scores\":[0]}");
+    var error = exchange("PATCH", "/deliveries/1", invalid, 400);
+    assertEquals("/data/attributes/scores/0", error.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(invalid), false);
+
+    // Explicit item and property schemas both take precedence over @Positive.
+    for (var field : List.of("ratings", "ranks")) {
+      var overridden = body.formatted("{\"" + field + "\":[0]}");
+      exchange("PATCH", "/deliveries/1", overridden, 400);
+      checkPayload(path, mapper.readTree(overridden), true);
+    }
+  }
+
+  @Test
+  void patchUsesTheTightestItemBounds() throws Exception {
+    for (var weights : List.of("[10,20]", "[9]", "[21]")) {
+      var request =
+          """
+          {"data":{"type":"deliveries","id":"1","attributes":{"weights":%s}}}
+          """
+              .formatted(weights);
+      boolean valid = weights.equals("[10,20]");
+      exchange("PATCH", "/deliveries/1", request, valid ? 200 : 400);
+      checkPayload("/paths/~1deliveries~1{id}/patch/requestBody", mapper.readTree(request), valid);
+    }
+  }
+
+  @Test
+  void writeOnlyListItemsUseDeserializationMetadata() throws Exception {
+    var path = "/paths/~1deliveries/post/requestBody";
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,%s}}}}
+        """;
+    for (var field : List.of("\"codes\":[1]", "\"initials\":[\"😀\"]", "\"aliases\":[\"ABC\"]")) {
+      var request = body.formatted(field);
+      exchange("POST", "/deliveries", request, 200);
+      checkPayload(path, mapper.readTree(request), true);
+    }
+    for (var field : List.of("\"codes\":[0]", "\"initials\":[\"\"]", "\"initials\":[\"abc\"]")) {
+      var request = body.formatted(field);
+      exchange("POST", "/deliveries", request, 400);
+      checkPayload(path, mapper.readTree(request), false);
+    }
+    var overridden = body.formatted("\"ratings\":[0]");
+    exchange("POST", "/deliveries", overridden, 400);
+    checkPayload(path, mapper.readTree(overridden), true);
   }
 
   @Test

@@ -2,10 +2,15 @@ package com.kazforge.jsonapi.spring.springdoc;
 
 import io.swagger.v3.core.converter.*;
 import io.swagger.v3.core.jackson.ModelResolver;
+import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Configuration.GroupsValidationStrategy;
 import io.swagger.v3.core.util.Json31;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.validation.Validator;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import jakarta.validation.groups.Default;
 import jakarta.validation.metadata.CascadableDescriptor;
 import jakarta.validation.metadata.GroupConversionDescriptor;
@@ -15,6 +20,7 @@ import java.util.*;
 import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JavaType;
+import tools.jackson.databind.introspect.BeanPropertyDefinition;
 import tools.jackson.databind.util.ClassUtil;
 
 /** Give Swagger the validation groups in effect at each property it resolves. */
@@ -75,9 +81,49 @@ final class AttributeResolver extends ModelResolver {
     }
   }
 
+  @Override
+  @SuppressWarnings("rawtypes")
+  protected boolean applyBeanValidatorAnnotations(
+      BeanPropertyDefinition property,
+      Schema schema,
+      Annotation[] annotations,
+      Schema parent,
+      boolean applyNotNullAnnotations) {
+    if (groups.isEmpty()
+        || owner == null
+        || schema.getItems() == null
+        || property.getPrimaryMember() != null) {
+      return super.applyBeanValidatorAnnotations(
+          property, schema, annotations, parent, applyNotNullAnnotations);
+    }
+
+    // Swagger cannot read item annotations from the serialization side of a write-only property.
+    boolean updated =
+        super.applyBeanValidatorAnnotations(schema, annotations, parent, applyNotNullAnnotations);
+    if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))) {
+      return updated;
+    }
+    var descriptor =
+        validator
+            .getConstraintsForClass(owner.getRawClass())
+            .getConstraintsForProperty(property.getInternalName());
+    var constraints = Scalars.active(descriptor, true, groups.toArray(Class<?>[]::new));
+    applyItemConstraints(schema.getItems(), constraints, property.getName());
+    return updated || !constraints.isEmpty();
+  }
+
   // Type-use constraints belong to the enclosing bean, independently of @Valid on the items.
-  void applyItemConstraint(Schema<?> items, Annotation constraint) {
-    applyBeanValidatorAnnotations(items, new Annotation[] {constraint}, null, false);
+  void applyItemConstraints(Schema<?> items, List<Annotation> constraints, String name) {
+    for (var constraint : constraints) {
+      if (constraint instanceof Size
+          || constraint instanceof Pattern
+          || constraint instanceof Min
+          || constraint instanceof Max) {
+        Scalars.apply(items, constraint, name, schemas.notes);
+      } else {
+        applyBeanValidatorAnnotations(items, new Annotation[] {constraint}, null, false);
+      }
+    }
   }
 
   private @Nullable PropertyDescriptor property(JavaType parent, String name) {

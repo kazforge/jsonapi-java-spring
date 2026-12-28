@@ -228,19 +228,21 @@ final class Scalars {
       return source;
     }
     var array = member == null ? null : member.getAnnotation(ArraySchema.class);
-    return resolveValue(attribute, array == null ? override : array, source, descriptor);
+    var items = itemDescriptors(attribute, descriptor, override, array);
+    return resolveValue(attribute, array == null ? override : array, source, descriptor, items);
   }
 
   private Schema<?> resolveValue(
       Attribute attribute,
       @Nullable Annotation override,
       @Nullable Schema<?> source,
-      @Nullable PropertyDescriptor descriptor) {
+      @Nullable PropertyDescriptor descriptor,
+      Set<ContainerElementTypeDescriptor> items) {
     var type = new AnnotatedType(valueType(attribute)).resolveAsRef(true);
     if (override != null) {
       type.ctxAnnotations(new Annotation[] {override});
     }
-    boolean projectItems = hasItemConstraints(attribute, descriptor);
+    boolean projectItems = items.stream().anyMatch(ElementDescriptor::hasConstraints);
     var variants = new HashSet<String>();
     // A changed child reference can also change its parent. Let Swagger rebuild references,
     // including cycles, only while another model needs a distinct name.
@@ -252,7 +254,7 @@ final class Scalars {
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
         if (projectItems && value.getItems() != null) {
-          applyItemConstraints(value.getItems(), descriptor, resolver, attribute.name());
+          resolver.applyItemConstraints(value.getItems(), active(items, groups), attribute.name());
           // Keep the native array's access markers and other property annotations.
           return Objects.requireNonNullElse(source, value).items(value.getItems());
         }
@@ -263,28 +265,30 @@ final class Scalars {
     return new Schema<>();
   }
 
-  private void applyItemConstraints(
-      Schema<?> items,
-      @Nullable PropertyDescriptor descriptor,
-      AttributeResolver resolver,
-      String name) {
-    for (var constraint : active(descriptor, true, groups)) {
-      if (constraint instanceof Size) {
-        apply(items, constraint, name, notes);
-      } else {
-        resolver.applyItemConstraint(items, constraint);
-      }
-    }
+  static boolean replacesItems(@Nullable ArraySchema array) {
+    return array != null && replacesSchema(array.schema());
   }
 
-  private boolean hasItemConstraints(Attribute attribute, @Nullable PropertyDescriptor descriptor) {
-    var property = properties.get(attribute.logicalName());
-    return descriptor != null
-        && property != null
-        && property.getPrimaryType().isCollectionLikeType()
-        && !replacesSchema(overrides.get(property.getName()))
-        && descriptor.getConstrainedContainerElementTypes().stream()
-            .anyMatch(ElementDescriptor::hasConstraints);
+  private static Set<ContainerElementTypeDescriptor> itemDescriptors(
+      Attribute attribute,
+      @Nullable PropertyDescriptor property,
+      io.swagger.v3.oas.annotations.media.@Nullable Schema override,
+      @Nullable ArraySchema array) {
+    if (property == null
+        || !Collection.class.isAssignableFrom(attribute.javaHint())
+        || replacesSchema(override)
+        || replacesItems(array)) {
+      return Set.of();
+    }
+    var elements = property.getConstrainedContainerElementTypes();
+    if (attribute.omission() == Omission.TRACKED) {
+      // PatchPresence has one type argument, the supplied collection.
+      return elements.stream()
+          .findFirst()
+          .map(ContainerDescriptor::getConstrainedContainerElementTypes)
+          .orElse(Set.of());
+    }
+    return elements;
   }
 
   private Schema<?> codecSchema(
@@ -414,16 +418,19 @@ final class Scalars {
     return scalar;
   }
 
-  private static List<Annotation> active(
+  static List<Annotation> active(
       @Nullable PropertyDescriptor property, boolean tracked, Class<?>... groups) {
-    if (property == null || groups.length == 0) {
+    if (property == null) {
       return List.of();
     }
-    var descriptors = new ArrayList<ElementDescriptor>();
-    if (tracked) {
-      descriptors.addAll(property.getConstrainedContainerElementTypes());
-    } else {
-      descriptors.add(property);
+    return active(
+        tracked ? property.getConstrainedContainerElementTypes() : List.of(property), groups);
+  }
+
+  private static List<Annotation> active(
+      Collection<? extends ElementDescriptor> descriptors, Class<?>... groups) {
+    if (groups.length == 0) {
+      return List.of();
     }
     return descriptors.stream()
         .flatMap(descriptor ->
@@ -445,8 +452,7 @@ final class Scalars {
     }
   }
 
-  private static void apply(
-      Schema<?> schema, Annotation constraint, String name, Set<String> notes) {
+  static void apply(Schema<?> schema, Annotation constraint, String name, Set<String> notes) {
     switch (constraint) {
       case NotNull ignored -> {
         // Non-nullness is reflected through the required flag.

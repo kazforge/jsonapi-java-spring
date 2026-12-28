@@ -135,6 +135,20 @@ class SpringdocTestApplication {
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public @Nullable String instructions;
 
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<@Positive Integer> codes;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<@Size(min = 2, max = 2) String> initials;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<@Pattern(regexp = "[a-z]+", flags = Pattern.Flag.CASE_INSENSITIVE) String>
+        aliases;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
+    public @Nullable List<@Positive Integer> ratings;
+
     @JsonProperty("post-code")
     @Min(1)
     public int postalCode;
@@ -149,7 +163,19 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "deliveries")
   public record DeliveryChanges(
-      @JsonApiId String id, @JsonApiAttribute PatchPresence<List<Address>> stops) {}
+      @JsonApiId String id,
+      @JsonApiAttribute PatchPresence<List<Address>> stops,
+      @JsonApiAttribute PatchPresence<List<@Min(10) @Min(2) @Max(20) @Max(30) Integer>> weights,
+      @JsonApiAttribute
+          PatchPresence<List<@Positive @Max(value = 0, groups = Create.class) Integer>> scores,
+      @JsonApiAttribute @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
+          PatchPresence<List<@Positive Integer>> ratings,
+      @JsonApiAttribute
+          PatchPresence<
+                  List<@Pattern(regexp = "[a-z]+", flags = Pattern.Flag.CASE_INSENSITIVE) String>>
+              labels,
+      @JsonApiAttribute @Schema(type = "array") @ArraySchema(schema = @Schema(description = "Rank"))
+          PatchPresence<List<@Positive Integer>> ranks) {}
 
   @JsonApiResource(type = "sections")
   public record Section(
@@ -694,7 +720,8 @@ class SpringdocTestApplication {
 
     @PatchMapping("/deliveries/{id}")
     @JsonApiPatchTarget("deliveries")
-    Delivery editDelivery(@PathVariable("id") String id, @RequestBody DeliveryChanges input) {
+    Delivery editDelivery(
+        @PathVariable("id") String id, @Valid @RequestBody DeliveryChanges input) {
       var stops =
           input.stops() instanceof PatchPresence.Present<List<Address>>(var values)
               ? values
