@@ -41,7 +41,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -77,6 +76,7 @@ import tools.jackson.databind.json.JsonMapper;
   ApplicationPolicyTest.Policy.class,
   ApplicationPolicyTest.ValidationAdvice.class,
   BootHttpTest.Commands.class,
+  BootHttpTest.Linkage.class,
   ApplicationPolicyTest.CreateAdvice.class,
   ApplicationPolicyTest.TypedRepresentations.class
 })
@@ -166,10 +166,17 @@ class ApplicationPolicyTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"", "{\"data\":", CREATE})
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "/typed/articles|''",
+        "/typed/articles|{\"data\":",
+        "/typed/articles|" + CREATE,
+        "/linkage|{\"data\":["
+      })
   @ExtendWith(OutputCaptureExtension.class)
-  void requestStreamFailuresReturnSafeServerErrors(String prefix, CapturedOutput output)
-      throws Exception {
+  void requestStreamFailuresReturnSafeServerErrors(
+      String path, String prefix, CapturedOutput output) throws Exception {
     int controllerCalls = representations.createCalls;
     @SuppressWarnings("InputStreamSlowMultibyteRead") // Bulk reads must fail at the same byte.
     var stream =
@@ -185,7 +192,7 @@ class ApplicationPolicyTest {
           }
         };
     var request =
-        new MockHttpServletRequest(context.getServletContext(), "POST", "/typed/articles") {
+        new MockHttpServletRequest(context.getServletContext(), "POST", path) {
           @Override
           public ServletInputStream getInputStream() {
             return stream;
