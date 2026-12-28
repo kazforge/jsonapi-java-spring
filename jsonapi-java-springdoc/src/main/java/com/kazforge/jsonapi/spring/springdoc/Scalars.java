@@ -32,6 +32,7 @@ import org.springdoc.core.utils.SpringDocAnnotationsUtils;
 import org.springframework.beans.BeanUtils;
 import org.springframework.core.MethodParameter;
 import org.springframework.core.Nullness;
+import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.util.function.SingletonSupplier;
 import org.springframework.validation.annotation.ValidationAnnotationUtils;
 import tools.jackson.databind.annotation.JsonDeserialize;
@@ -83,7 +84,7 @@ final class Scalars {
     return context.introspectBeanDescription(mapper.constructType(model)).findProperties();
   }
 
-  static Schema<?> identifier(Class<?> model, ResourceDescription description) {
+  static Schema<Object> identifier(Class<?> model, ResourceDescription description) {
     // Apply the declaration to the wire string. The Java type cannot tell us how the ID is encoded.
     var id = WireSchemas.typedSchema("string");
     var identifier = description.identifier();
@@ -93,7 +94,15 @@ final class Scalars {
     for (var property : properties(model, description.use())) {
       if (identifier.logicalName().equals(property.getInternalName())) {
         var override = schema(property.getPrimaryMember());
-        return AnnotationsUtils.getSchemaFromAnnotation(override, null, null, true, id).orElse(id);
+        if (override != null && (!override.type().isBlank() || override.types().length > 0)) {
+          // Swagger also uses the declared type to parse examples, so remove it before projection.
+          var member = MergedAnnotation.from(override);
+          var metadata =
+              member.filterAttributes(name -> !name.equals("type") && !name.equals("types"));
+          override = MergedAnnotation.of(member.getType(), metadata.asMap()).synthesize();
+        }
+        AnnotationsUtils.getSchemaFromAnnotation(override, null, null, true, id);
+        break;
       }
     }
     return id;

@@ -466,9 +466,6 @@ class SpringdocHttpTest {
   @Test
   void create() throws Exception {
     var input = payload("/paths/~1articles/post/requestBody");
-    assertEquals(
-        "Client ID",
-        payload("/paths/~1manual/post/requestBody").at("/properties/id/description").asString());
     assertFalse(input.path("properties").has("id"));
     assertEquals("id", input.at("/not/required/0").asString());
     assertEquals("title", input.at("/properties/attributes/required/0").asString());
@@ -579,12 +576,6 @@ class SpringdocHttpTest {
     exchange("PATCH", "/articles/42", edit.toString(), 200);
     assertTrue(payload("/paths/~1articles~1{id}/patch/responses/200").isObject());
     var input = payload("/paths/~1articles~1{id}/patch/requestBody");
-    assertTrue(input.path("required").values().contains(mapper.valueToTree("id")));
-    var id = input.at("/properties/id");
-    assertEquals("string", id.path("type").asString());
-    assertEquals("Article number", id.path("description").asString());
-    assertEquals(edit.at("/data/id"), id.path("example"));
-    assertFalse(id.has("format"));
     var attrs = input.at("/properties/attributes");
     assertFalse(attrs.has("required"));
     assertEquals(200, attrs.at("/properties/title/maxLength").asInt());
@@ -615,13 +606,31 @@ class SpringdocHttpTest {
   }
 
   @Test
-  void classMappings() throws Exception {
+  void idExamplesStayStringsDespiteJavaSchemaTypes() {
+    var client = payload("/paths/~1manual/post/requestBody").at("/properties/id");
+    assertEquals("Client ID", client.path("description").asString());
+    assertEquals("string", client.path("type").asString());
+    assertEquals(mapper.valueToTree("5"), client.path("example"));
+
+    var input = payload("/paths/~1articles~1{id}/patch/requestBody");
+    assertTrue(input.path("required").values().contains(mapper.valueToTree("id")));
+    var article = input.at("/properties/id");
+    assertEquals("string", article.path("type").asString());
+    assertEquals("Article number", article.path("description").asString());
+    assertEquals(mapper.valueToTree("42"), article.path("example"));
+    assertFalse(article.has("format"));
+
     var id = payload("/paths/~1books/get/responses/200").at("/properties/id");
+    assertEquals("string", id.path("type").asString());
     assertEquals("Book number", id.path("description").asString());
     assertEquals(mapper.valueToTree(List.of("1", "7")), id.path("examples"));
     assertEquals(id, payload("/paths/~1books/post/requestBody").at("/properties/id"));
     assertEquals(id, payload("/paths/~1titles~1{id}/patch/requestBody").at("/properties/id"));
     assertPlainString(payload("/paths/~1books~1{id}/patch/requestBody").at("/properties/id"));
+  }
+
+  @Test
+  void classMappings() throws Exception {
     var output =
         payload("/paths/~1books/get/responses/200")
             .at("/properties/attributes/properties/display-title");

@@ -196,7 +196,8 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "articles")
   public record NewArticle(
-      @JsonApiId @Schema(description = "Client ID") @Nullable String key,
+      @JsonApiId @Schema(implementation = Long.class, description = "Client ID", example = "5")
+          @Nullable String key,
       @JsonApiAttribute @NotBlank @Size(max = 200) String title,
       @JsonApiAttribute @Min(1) @Max(7) @Nullable Integer rating,
       @JsonApiAttribute
@@ -214,7 +215,7 @@ class SpringdocTestApplication {
   public record Changes(
       @JsonApiId
           @JsonProperty("article-number")
-          @Schema(description = "Article number", example = "42")
+          @Schema(type = "integer", description = "Article number", example = "42")
           Long number,
       @JsonProperty("title")
           @JsonApiAttribute
@@ -262,6 +263,7 @@ class SpringdocTestApplication {
 
     @JsonApiId
     @Schema(
+        types = {"integer"},
         description = "Book number",
         examples = {"1", "7"})
     public @Nullable String getId() {
