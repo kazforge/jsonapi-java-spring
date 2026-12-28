@@ -607,18 +607,18 @@ class SpringdocHttpTest {
 
   @Test
   void idExamplesStayStringsDespiteJavaSchemaTypes() {
-    var client = payload("/paths/~1manual/post/requestBody").at("/properties/id");
-    assertEquals("Client ID", client.path("description").asString());
-    assertEquals("string", client.path("type").asString());
-    assertEquals(mapper.valueToTree("5"), client.path("example"));
+    var clientId = payload("/paths/~1manual/post/requestBody").at("/properties/id");
+    assertEquals("Client ID", clientId.path("description").asString());
+    assertEquals("string", clientId.path("type").asString());
+    assertEquals(mapper.valueToTree("5"), clientId.path("example"));
 
     var input = payload("/paths/~1articles~1{id}/patch/requestBody");
     assertTrue(input.path("required").values().contains(mapper.valueToTree("id")));
-    var article = input.at("/properties/id");
-    assertEquals("string", article.path("type").asString());
-    assertEquals("Article number", article.path("description").asString());
-    assertEquals(mapper.valueToTree("42"), article.path("example"));
-    assertFalse(article.has("format"));
+    var articleId = input.at("/properties/id");
+    assertEquals("string", articleId.path("type").asString());
+    assertEquals("Article number", articleId.path("description").asString());
+    assertEquals(mapper.valueToTree("42"), articleId.path("example"));
+    assertFalse(articleId.has("format"));
 
     var id = payload("/paths/~1books/get/responses/200").at("/properties/id");
     assertEquals("string", id.path("type").asString());
