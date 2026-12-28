@@ -23,28 +23,38 @@ import com.kazforge.jsonapi.representation.RepresentationPolicy;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.error.JsonApiProtocolExceptionResolver;
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotWritableException;
+import org.springframework.mock.web.DelegatingServletInputStream;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
@@ -153,6 +163,60 @@ class ApplicationPolicyTest {
     var error = mapper.readTree(invalid.getResponse().getContentAsByteArray()).at("/errors/0");
     assertEquals("DISALLOWED_INCLUDE_PATH", error.path("code").asString());
     assertEquals("include", error.at("/source/parameter").asString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "{\"data\":", CREATE})
+  @ExtendWith(OutputCaptureExtension.class)
+  void requestStreamFailuresReturnSafeServerErrors(String prefix, CapturedOutput output)
+      throws Exception {
+    int controllerCalls = representations.createCalls;
+    @SuppressWarnings("InputStreamSlowMultibyteRead") // Bulk reads must fail at the same byte.
+    var stream =
+        new DelegatingServletInputStream(
+            new ByteArrayInputStream(prefix.getBytes(StandardCharsets.UTF_8))) {
+          @Override
+          public int read() throws IOException {
+            int value = super.read();
+            if (value == -1) {
+              throw new IOException("private transport details");
+            }
+            return value;
+          }
+        };
+    var request =
+        new MockHttpServletRequest(context.getServletContext(), "POST", "/typed/articles") {
+          @Override
+          public ServletInputStream getInputStream() {
+            return stream;
+          }
+        };
+    request.setContentType(API);
+
+    mvc.perform(servletContext -> request)
+        .andExpect(status().isInternalServerError())
+        .andExpect(content().contentType(API))
+        .andExpect(
+            content()
+                .string(
+                    """
+                    {"errors":[{"status":"500","code":"RESOURCE_BINDING_FAILED","title":"Internal Server Error"}]}\
+                    """));
+    assertEquals(controllerCalls, representations.createCalls);
+    assertFalse(output.getAll().contains("private transport details"));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"'',INVALID_REQUEST_DOCUMENT", "{private,MALFORMED_JSON"})
+  void emptyAndMalformedBodiesKeepTheirClientErrors(String body, String code) throws Exception {
+    var response =
+        mvc.perform(post("/typed/articles").contentType(API).content(body))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentType(API))
+            .andReturn()
+            .getResponse();
+    assertEquals(
+        code, mapper.readTree(response.getContentAsByteArray()).at("/errors/0/code").asString());
   }
 
   @ParameterizedTest

@@ -31,6 +31,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.lang.reflect.GenericArrayType;
 import java.lang.reflect.ParameterizedType;
 import java.lang.reflect.Type;
@@ -181,14 +182,21 @@ public final class JsonApiResourceHttpMessageConverter
         throw new HttpMessageNotReadableException(
             "Invalid JSON:API resource document", failure, inputMessage);
       }
-      LOGGER.log(System.Logger.Level.WARNING, "JSON:API resource request mapping failed", failure);
-      throw new HttpMessageConversionException("Resource request binding failed", failure);
+      throw requestBindingFailure("JSON:API resource request mapping failed", failure);
     } catch (HttpMessageConversionException failure) {
       throw failure;
     } catch (RuntimeException failure) {
-      LOGGER.log(System.Logger.Level.WARNING, "JSON:API resource request binding failed", failure);
-      throw new HttpMessageConversionException("Resource request binding failed", failure);
+      throw requestBindingFailure("JSON:API resource request binding failed", failure);
     }
+  }
+
+  private static HttpMessageConversionException requestBindingFailure(
+      String logMessage, RuntimeException failure) {
+    // The nested IOException may contain sensitive transport details.
+    if (!(failure instanceof UncheckedIOException)) {
+      LOGGER.log(System.Logger.Level.WARNING, logMessage, failure);
+    }
+    return new HttpMessageConversionException("Resource request binding failed", failure);
   }
 
   private static boolean rejectsClientIds(

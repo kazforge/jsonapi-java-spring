@@ -485,6 +485,11 @@ class JsonApiProtocolTest {
             400,
             "INVALID_REQUEST_DOCUMENT",
             "Invalid JSON:API resource document"),
+        Arguments.of(
+            new HttpMessageNotReadableException("secret", new IOException("private"), input),
+            500,
+            "RESOURCE_BINDING_FAILED",
+            "Internal Server Error"),
         Arguments.of(read, 400, "AGGREGATE_VALIDATION", "Invalid JSON:API document"),
         Arguments.of(
             new HttpMessageNotReadableException("secret", read, input),

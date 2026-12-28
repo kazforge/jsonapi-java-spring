@@ -165,6 +165,7 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
               mapping.diagnostic(),
               ProtocolError.INVALID_REQUEST_DOCUMENT.title(),
               null);
+      case IOException ignored -> failure(ProtocolError.RESOURCE_BINDING_FAILED);
       case null, default -> failure(ProtocolError.INVALID_REQUEST_DOCUMENT);
     };
   }
