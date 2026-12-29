@@ -317,6 +317,103 @@ class SpringdocTestApplication {
     }
   }
 
+  @JsonApiResource(type = "articles")
+  public static final class InputOnlyChanges {
+    @JsonApiId private final String id;
+
+    private final @Nullable String note;
+    private @Nullable String headline;
+    private @Nullable List<@Size(max = 3) String> tags;
+    private PatchPresence<@Size(max = 5) String> body = PatchPresence.omitted();
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonApiAttribute
+    @Schema(description = "Write-only token", example = "secret")
+    private @Nullable String token;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonApiAttribute
+    @ArraySchema(schema = @Schema(type = "integer", minimum = "0"))
+    private @Nullable List<@Positive Integer> ranks;
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonApiAttribute
+    private @Nullable String computed;
+
+    @JsonCreator
+    public InputOnlyChanges(
+        @JsonProperty("id") String id,
+        @JsonProperty("note")
+            @JsonApiAttribute
+            @Schema(description = "Editorial note", example = "Draft")
+            @Nullable String note) {
+      this.id = id;
+      this.note = note;
+    }
+
+    @JsonProperty("headline")
+    @JsonApiAttribute
+    @Schema(description = "Short title", example = "News")
+    public void setHeadline(@Nullable String headline) {
+      this.headline = headline;
+    }
+
+    @JsonProperty("tags")
+    @JsonApiAttribute
+    public void setTags(@Nullable List<@Size(max = 3) String> tags) {
+      this.tags = tags;
+    }
+
+    @JsonProperty("body")
+    @JsonApiAttribute
+    public void setBody(PatchPresence<@Size(max = 5) String> body) {
+      this.body = body;
+    }
+
+    public String getId() {
+      return id;
+    }
+
+    public @Nullable String getComputed() {
+      return computed;
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  public static final class DraftArticle {
+    @JsonApiId private @Nullable String id;
+
+    @JsonApiAttribute private @Nullable String title;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    @JsonApiAttribute
+    private @Nullable String token;
+
+    public @Nullable String getId() {
+      return id;
+    }
+
+    public void setId(@Nullable String id) {
+      this.id = id;
+    }
+
+    public @Nullable String getTitle() {
+      return title;
+    }
+
+    public void setTitle(@Nullable String title) {
+      this.title = title;
+    }
+
+    public @Nullable String getToken() {
+      return token;
+    }
+
+    public void setToken(@Nullable String token) {
+      this.token = token;
+    }
+  }
+
   enum State {
     DRAFT,
     PUBLISHED
@@ -813,6 +910,21 @@ class SpringdocTestApplication {
     @JsonApiPatchTarget("books")
     Book title(@Validated(Update.class) @RequestBody Book book) {
       return book;
+    }
+
+    @PatchMapping("/input-only/{id}")
+    @JsonApiPatchTarget("articles")
+    Article editInputOnly(@Valid @RequestBody InputOnlyChanges changes) {
+      return article(changes.getId(), null);
+    }
+
+    @GetMapping("/drafts/{id}")
+    DraftArticle draft() {
+      var draft = new DraftArticle();
+      draft.setId("1");
+      draft.setTitle("Draft");
+      draft.setToken("secret");
+      return draft;
     }
 
     @GetMapping("/denied")

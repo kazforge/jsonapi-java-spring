@@ -1355,6 +1355,65 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void inputOnlyPatchMembersKeepTheirDeserializationMetadata() throws Exception {
+    var path = "/paths/~1input-only~1{id}/patch/requestBody";
+    var attributes = payload(path).at("/properties/attributes/properties");
+    // A read-only member never enters a PATCH request schema.
+    assertFalse(attributes.has("computed"));
+    assertEquals("Editorial note", attributes.at("/note/description").asString());
+    assertEquals("Draft", attributes.at("/note/example").asString());
+    assertEquals("Short title", attributes.at("/headline/description").asString());
+    assertEquals("News", attributes.at("/headline/example").asString());
+    assertEquals("Write-only token", attributes.at("/token/description").asString());
+    assertTrue(attributes.at("/token/writeOnly").asBoolean());
+    assertEquals("string", attributes.at("/tags/items/type").asString());
+    assertEquals(3, attributes.at("/tags/items/maxLength").asInt());
+    assertEquals("integer", attributes.at("/ranks/items/type").asString());
+    assertEquals(0, attributes.at("/ranks/items/minimum").asInt());
+    assertEquals(5, attributes.at("/body/maxLength").asInt());
+
+    var prefix = "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":";
+    var valid =
+        prefix
+            + "{\"note\":\"Ada\",\"headline\":\"News\",\"tags\":[\"ab\"],\"ranks\":[1],"
+            + "\"token\":\"secret\",\"body\":\"Hi\"}}}";
+    checkPayload(path, mapper.readTree(valid), true);
+    exchange("PATCH", "/input-only/42", valid, 200);
+
+    // MVC still enforces the Java constraint the explicit item schema overrides.
+    var overridden = prefix + "{\"ranks\":[0]}}}";
+    var itemError = exchange("PATCH", "/input-only/42", overridden, 400);
+    assertEquals("/data/attributes/ranks/0", itemError.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(overridden), true);
+
+    for (String attributesJson :
+        List.of("{\"tags\":[\"abcd\"]}", "{\"body\":\"" + "x".repeat(6) + "\"}")) {
+      var request = prefix + attributesJson + "}}";
+      var error = exchange("PATCH", "/input-only/42", request, 400);
+      checkPayload(path, mapper.readTree(request), false);
+      checkPayload("/paths/~1input-only~1{id}/patch/responses/400", error, true);
+    }
+
+    // Supplying the read-only member fails on the wire and in the generated schema.
+    var readOnly = prefix + "{\"computed\":\"Ada\"}}}";
+    var rejected = exchange("PATCH", "/input-only/42", readOnly, 400);
+    assertEquals("NON_DESERIALIZABLE_PROPERTY", rejected.at("/errors/0/code").asString());
+    assertEquals("/data/attributes/computed", rejected.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(readOnly), false);
+  }
+
+  @Test
+  void writeOnlyMembersStayOutOfResponseSchemas() throws Exception {
+    var path = "/paths/~1drafts~1{id}/get/responses/200";
+    var attributes = payload(path).at("/properties/attributes/properties");
+    assertTrue(attributes.has("title"));
+    assertFalse(attributes.has("token"));
+    var document = exchange("GET", "/drafts/1", null, 200);
+    checkPayload(path, document, true);
+    assertFalse(document.at("/data/attributes").has("token"));
+  }
+
+  @Test
   void boundaries() throws Exception {
     var author =
         """

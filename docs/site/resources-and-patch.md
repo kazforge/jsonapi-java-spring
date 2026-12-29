@@ -212,6 +212,18 @@ and `"title": "Updated"` gives `Field(true, "Updated")`. For constraints such as
 that skips omissions and emits supplied values, including null. See
 [Core's wrapper requirements](https://jsonapi.kazforge.com/core/1.2.0/patches/#use-your-own-presence-wrapper).
 
+### Input-only and read-only members {#input-only-and-read-only-members}
+
+A typed PATCH DTO binds through Jackson's deserialization model, so a member needs a deserialization
+target rather than a readable accessor. Setter-only, creator-only, and
+`@JsonProperty(access = WRITE_ONLY)` members bind like any other attribute, plain or wrapped in
+`PatchPresence<T>`.
+
+A member with no deserialization target, such as a getter-only or
+`@JsonProperty(access = READ_ONLY)` declaration, stays valid while the request omits it. Supplying
+it fails with `400 Bad Request`, code `NON_DESERIALIZABLE_PROPERTY`, and `source.pointer` at the
+attribute.
+
 ## Declare trusted route identity (`@JsonApiPatchTarget`) {#declare-trusted-route-identity}
 
 JSON:API requires a `PATCH` request's `data.type` and `data.id` to match the endpoint URL. Never

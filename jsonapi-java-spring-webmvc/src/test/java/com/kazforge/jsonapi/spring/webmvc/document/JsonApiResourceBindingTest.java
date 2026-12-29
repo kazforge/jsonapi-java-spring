@@ -331,6 +331,35 @@ class JsonApiResourceBindingTest {
     }
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "/generic, /attributes/title, 400",
+    "/generic, /attributes/missing, 500",
+    "/generic, /attributes/title/child, 500",
+    "/generic, /id, 500",
+    "/generic, , 500",
+    "/command, /attributes/title, 500"
+  })
+  void onlySuppliedNonDeserializablePatchMembersAreClientErrors(
+      String route, @Nullable String path, int expectedStatus) throws Exception {
+    runtime.patchFailure =
+        new JsonApiMappingException(
+            MappingDiagnostic.NON_DESERIALIZABLE_PROPERTY,
+            Dto.class,
+            path == null ? null : MappingLocation.parse(path),
+            "private");
+    mvc.perform(patch(route).contentType(JSON_API).content("patch-body"))
+        .andExpect(status().is(expectedStatus));
+    var error = Objects.requireNonNull(runtime.error.errors()).getFirst();
+    if (expectedStatus == 400) {
+      assertEquals("NON_DESERIALIZABLE_PROPERTY", error.code());
+      assertEquals("/data/attributes/title", Objects.requireNonNull(error.source()).pointer());
+    } else {
+      assertEquals("RESOURCE_BINDING_FAILED", error.code());
+      assertNull(error.source());
+    }
+  }
+
   @Test
   void unsupportedSourceAwareOperationsFailClosedWithoutRetry() throws Exception {
     runtime.unsupportedSources = true;
