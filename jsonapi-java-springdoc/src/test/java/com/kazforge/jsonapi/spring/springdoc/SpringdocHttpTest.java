@@ -1436,6 +1436,23 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void swappedGetterAndSetterNamesKeepOwnValidationGroups() {
+    var swapped =
+        resolve(
+            spec,
+            resolve(
+                spec,
+                payload("/paths/~1contacts/post/requestBody")
+                    .at("/properties/attributes/properties/swapped")));
+    assertEquals(
+        mapper.valueToTree(List.of("email")),
+        resolve(spec, swapped.at("/properties/left")).path("required"));
+    assertEquals(
+        mapper.valueToTree(List.of("phone")),
+        resolve(spec, swapped.at("/properties/right")).path("required"));
+  }
+
+  @Test
   void boundaries() throws Exception {
     var author =
         """

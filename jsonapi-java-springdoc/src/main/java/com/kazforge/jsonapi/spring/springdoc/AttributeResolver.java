@@ -133,9 +133,9 @@ final class AttributeResolver extends ModelResolver {
   private @Nullable PropertyDescriptor property(JavaType parent, String name) {
     var bean = validator.getConstraintsForClass(parent.getRawClass());
     var properties = properties(parent, use);
-    var match = properties.stream().filter(property -> property.getName().equals(name)).findFirst();
-    if (match.isEmpty() && use != Use.RESOURCE_WRITE) {
-      // Swagger reports serialization wire names; request constraints follow the logical property.
+    Optional<BeanPropertyDefinition> match = Optional.empty();
+    if (use != Use.RESOURCE_WRITE) {
+      // Swagger reports serialization wire names; resolve them to the logical property first.
       match =
           properties(parent, Use.RESOURCE_WRITE).stream()
               .filter(property -> property.getName().equals(name))
@@ -144,6 +144,9 @@ final class AttributeResolver extends ModelResolver {
                   properties.stream()
                       .filter(property -> property.getInternalName().equals(internalName)))
               .findFirst();
+    }
+    if (match.isEmpty()) {
+      match = properties.stream().filter(property -> property.getName().equals(name)).findFirst();
     }
     return match
         .map(property -> bean.getConstraintsForProperty(property.getInternalName()))
