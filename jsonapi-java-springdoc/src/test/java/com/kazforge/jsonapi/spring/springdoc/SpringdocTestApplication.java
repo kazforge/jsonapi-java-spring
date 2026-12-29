@@ -192,6 +192,7 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Size(max = 2) Map<String, Address> alternatives) {}
 
   public record AddressEdit(
+      PatchPresence<@NotNull Object> details,
       PatchPresence<List<@Min(10) Integer>> weights,
       PatchPresence<@Size(max = 5) String> street,
       @JsonProperty("post-code") PatchPresence<@NotNull String> postalCode,

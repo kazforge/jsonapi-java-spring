@@ -118,7 +118,14 @@ final class AttributeResolver extends ModelResolver {
     // Siblings can share a cached value schema but have different constraints.
     var schema = ModelCopy.deepCopy(resolved);
     Scalars.applyConstraints(schema, constraints, property.getPropertyName(), schemas.notes);
-    return Scalars.isNonNull(constraints) ? schema : Scalars.nullable(schema);
+    if (!Scalars.isNonNull(constraints)) {
+      return Scalars.nullable(schema);
+    }
+    if (schema.getTypes() == null) {
+      // An untyped schema accepts null. Keep any existing exclusions on the resolved schema.
+      schema.addAllOfItem(new Schema<>().not(WireSchemas.typedSchema("null")));
+    }
+    return schema;
   }
 
   @Override

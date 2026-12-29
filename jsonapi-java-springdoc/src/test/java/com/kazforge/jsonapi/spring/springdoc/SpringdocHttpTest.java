@@ -270,6 +270,8 @@ class SpringdocHttpTest {
         Map.of(
             "{}",
             "Old",
+            "{\"details\":42}",
+            "Old",
             "{\"weights\":[10]}",
             "Old",
             "{\"street\":null}",
@@ -284,7 +286,11 @@ class SpringdocHttpTest {
       checkPayload(path, mapper.readTree(request), true);
     }
     for (var change :
-        List.of("{\"street\":\"Longer\"}", "{\"post-code\":null}", "{\"weights\":[9]}")) {
+        List.of(
+            "{\"street\":\"Longer\"}",
+            "{\"post-code\":null}",
+            "{\"details\":null}",
+            "{\"weights\":[9]}")) {
       var request = body.formatted(change);
       exchange("PATCH", "/deliveries/1", request, 400);
       checkPayload(path, mapper.readTree(request), false);
