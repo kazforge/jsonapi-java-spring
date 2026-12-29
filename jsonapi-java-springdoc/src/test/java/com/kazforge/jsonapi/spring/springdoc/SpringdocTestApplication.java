@@ -160,6 +160,7 @@ class SpringdocTestApplication {
 
   public static class Address {
     public Region region = new Region("DE");
+    public String street = "Old";
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public @Nullable String instructions;
@@ -190,9 +191,15 @@ class SpringdocTestApplication {
       @JsonApiAttribute List<Address> stops,
       @JsonApiAttribute @Size(max = 2) Map<String, Address> alternatives) {}
 
+  public record AddressEdit(
+      PatchPresence<@Size(max = 5) String> street,
+      @JsonProperty("post-code") PatchPresence<@NotNull String> postalCode,
+      @Schema(types = "string", maxLength = 10) PatchPresence<@NotBlank String> label) {}
+
   @JsonApiResource(type = "deliveries")
   public record DeliveryChanges(
       @JsonApiId String id,
+      @JsonApiAttribute @Valid @Nullable AddressEdit address,
       @JsonApiAttribute PatchPresence<List<Address>> stops,
       @JsonApiAttribute PatchPresence<List<@Min(10) @Min(2) @Max(20) @Max(30) Integer>> weights,
       @JsonApiAttribute
@@ -871,7 +878,12 @@ class SpringdocTestApplication {
           input.stops() instanceof PatchPresence.Present<List<Address>>(var values)
               ? values
               : List.<Address>of();
-      return new Delivery(id, delivery(id).destination(), stops, Map.of());
+      var destination = delivery(id).destination();
+      if (input.address() != null
+          && input.address().street() instanceof PatchPresence.Present<String> street) {
+        destination.street = Objects.requireNonNullElse(street.value(), "cleared");
+      }
+      return new Delivery(id, destination, stops, Map.of());
     }
 
     @GetMapping("/trees")

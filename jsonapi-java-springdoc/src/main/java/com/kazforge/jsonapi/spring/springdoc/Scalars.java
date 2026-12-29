@@ -4,7 +4,6 @@ import static com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.*;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription;
-import com.kazforge.jsonapi.patch.PatchPresence;
 import io.swagger.v3.core.converter.AnnotatedType;
 import io.swagger.v3.core.converter.ModelConverterContext;
 import io.swagger.v3.core.converter.ModelConverterContextImpl;
@@ -136,7 +135,7 @@ final class Scalars {
     return Arrays.copyOf(hints, hints.length, Class[].class);
   }
 
-  private static io.swagger.v3.oas.annotations.media.@Nullable Schema schema(
+  static io.swagger.v3.oas.annotations.media.@Nullable Schema schema(
       @Nullable AnnotatedMember member) {
     return member == null
         ? null
@@ -238,8 +237,12 @@ final class Scalars {
       return;
     }
     applyConstraints(scalar, constraints, attribute.name(), notes);
-    boolean nullable = !nonNull && acceptsNull(attribute, member);
-    attributes.addProperty(attribute.name(), applyNullability(attribute, scalar, nullable));
+    if (!nonNull && acceptsNull(attribute, member)) {
+      scalar = nullable(scalar);
+    } else if (attribute.explicitNull() == ExplicitNull.REJECTED && scalar.getTypes() == null) {
+      scalar.setNot(WireSchemas.typedSchema("null"));
+    }
+    attributes.addProperty(attribute.name(), scalar);
   }
 
   private Schema<?> resolveScalar(
@@ -252,17 +255,8 @@ final class Scalars {
       return source != null ? source : new Schema<>().$ref(override.ref());
     }
     boolean simple = BeanUtils.isSimpleValueType(attribute.javaHint());
-    if (!replacesSchema(override)) {
-      if (member != null && hasCodecOrFormat(member)) {
-        return codecSchema(attribute, member, override);
-      }
-      if (!simple
-          && attribute.omission() != Omission.UNSPECIFIED
-          && hasPresenceMembers(attribute.javaHint())) {
-        notes.add(
-            attribute.name() + ": nested PATCH presence members require an application schema");
-        return WireSchemas.typedSchema("object");
-      }
+    if (!replacesSchema(override) && member != null && hasCodecOrFormat(member)) {
+      return codecSchema(attribute, member, override);
     }
     if (source != null && simple && source.get$ref() == null) {
       return source;
@@ -350,11 +344,6 @@ final class Scalars {
     return scalar;
   }
 
-  private boolean hasPresenceMembers(Class<?> type) {
-    return properties(type, use).stream()
-        .anyMatch(property -> property.getRawPrimaryType() == PatchPresence.class);
-  }
-
   private Type valueType(Attribute attribute) {
     var property = properties.get(attribute.logicalName());
     if (property != null) {
@@ -438,26 +427,21 @@ final class Scalars {
         || member.hasAnnotation(JsonDeserialize.class);
   }
 
-  private static Schema<?> applyNullability(
-      Attribute attribute, Schema<?> scalar, boolean nullable) {
-    if (nullable
-        && (scalar.get$ref() != null
-            || scalar.getEnum() != null
-            || scalar.getAllOf() != null
-            || scalar.getOneOf() != null
-            || scalar.getAnyOf() != null)) {
+  static Schema<?> nullable(Schema<?> scalar) {
+    if (scalar.get$ref() != null
+        || scalar.getEnum() != null
+        || scalar.getAllOf() != null
+        || scalar.getOneOf() != null
+        || scalar.getAnyOf() != null) {
       var union = new Schema<>();
       union.addAnyOfItem(scalar);
       union.addAnyOfItem(WireSchemas.typedSchema("null"));
       return union;
     }
-    if (nullable && scalar.getTypes() != null) {
+    if (scalar.getTypes() != null) {
       var types = new LinkedHashSet<>(scalar.getTypes());
       types.add("null");
       scalar.setTypes(types);
-    }
-    if (attribute.explicitNull() == ExplicitNull.REJECTED && scalar.getTypes() == null) {
-      scalar.setNot(WireSchemas.typedSchema("null"));
     }
     return scalar;
   }
@@ -489,7 +473,7 @@ final class Scalars {
         .toList();
   }
 
-  private static void applyConstraints(
+  static void applyConstraints(
       Schema<?> schema, List<Annotation> constraints, String name, Set<String> notes) {
     for (var constraint : constraints) {
       apply(schema, constraint, name, notes);

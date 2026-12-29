@@ -1,11 +1,13 @@
 package com.kazforge.jsonapi.spring.springdoc;
 
 import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
+import com.kazforge.jsonapi.patch.PatchPresence;
 import io.swagger.v3.core.converter.*;
 import io.swagger.v3.core.jackson.ModelResolver;
 import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.core.util.Configuration.GroupsValidationStrategy;
 import io.swagger.v3.core.util.Json31;
+import io.swagger.v3.core.util.ModelCopy;
 import io.swagger.v3.oas.models.media.Schema;
 import jakarta.validation.Validator;
 import jakarta.validation.constraints.Max;
@@ -72,17 +74,51 @@ final class AttributeResolver extends ModelResolver {
     var parent = owner;
     var incoming = groups;
     try {
+      owner = objectMapper().constructType(type.getType());
+      boolean tracked = use == Use.TYPED_PATCH && owner.hasRawClass(PatchPresence.class);
       if (parent == null) {
         groups = childGroups(attribute, incoming);
-      } else if (!groups.isEmpty() && !parent.isContainerType() && type.isSchemaProperty()) {
-        groups = childGroups(property(parent, type.getPropertyName()), incoming);
+      } else if ((tracked || !incoming.isEmpty())
+          && !parent.isContainerType()
+          && type.isSchemaProperty()) {
+        var property = property(parent, type.getPropertyName());
+        // Swagger applies @Schema after resolving the property. Leave replacements to it.
+        if (tracked
+            && property != null
+            && Scalars.replacesSchema(Scalars.schema(property.getPrimaryMember()))) {
+          return new Schema<>();
+        }
+        var descriptor = incoming.isEmpty() ? null : descriptor(parent, property);
+        groups = childGroups(descriptor, incoming);
+        if (tracked) {
+          var constraints = Scalars.active(descriptor, true, incoming.toArray(Class<?>[]::new));
+          return patchValue(type, owner.containedTypeOrUnknown(0), context, constraints);
+        }
       }
-      owner = objectMapper().constructType(type.getType());
       return super.resolve(type, context, next);
     } finally {
       owner = parent;
       groups = incoming;
     }
+  }
+
+  private @Nullable Schema<?> patchValue(
+      AnnotatedType property,
+      JavaType value,
+      ModelConverterContext context,
+      List<Annotation> constraints) {
+    var type =
+        new AnnotatedType(value)
+            .resolveAsRef(property.isResolveAsRef())
+            .ctxAnnotations(property.getCtxAnnotations());
+    Schema<?> resolved = context.resolve(type);
+    if (resolved == null) {
+      return null;
+    }
+    // Siblings can share a cached value schema but have different constraints.
+    var schema = ModelCopy.deepCopy(resolved);
+    Scalars.applyConstraints(schema, constraints, property.getPropertyName(), schemas.notes);
+    return Scalars.isNonNull(constraints) ? schema : Scalars.nullable(schema);
   }
 
   @Override
@@ -107,10 +143,7 @@ final class AttributeResolver extends ModelResolver {
     if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))) {
       return updated;
     }
-    var descriptor =
-        validator
-            .getConstraintsForClass(owner.getRawClass())
-            .getConstraintsForProperty(property.getInternalName());
+    var descriptor = descriptor(owner, property);
     var constraints = Scalars.active(descriptor, true, groups.toArray(Class<?>[]::new));
     applyItemConstraints(schema.getItems(), constraints, property.getName());
     return updated || !constraints.isEmpty();
@@ -130,8 +163,17 @@ final class AttributeResolver extends ModelResolver {
     }
   }
 
-  private @Nullable PropertyDescriptor property(JavaType parent, String name) {
-    var bean = validator.getConstraintsForClass(parent.getRawClass());
+  private @Nullable PropertyDescriptor descriptor(
+      JavaType parent, @Nullable BeanPropertyDefinition property) {
+    if (property == null) {
+      return null;
+    }
+    return validator
+        .getConstraintsForClass(parent.getRawClass())
+        .getConstraintsForProperty(property.getInternalName());
+  }
+
+  private @Nullable BeanPropertyDefinition property(JavaType parent, String name) {
     var properties = properties(parent, use);
     Optional<BeanPropertyDefinition> match = Optional.empty();
     if (use != Use.RESOURCE_WRITE) {
@@ -148,9 +190,7 @@ final class AttributeResolver extends ModelResolver {
     if (match.isEmpty()) {
       match = properties.stream().filter(property -> property.getName().equals(name)).findFirst();
     }
-    return match
-        .map(property -> bean.getConstraintsForProperty(property.getInternalName()))
-        .orElse(null);
+    return match.orElse(null);
   }
 
   private List<BeanPropertyDefinition> properties(JavaType type, Use model) {
