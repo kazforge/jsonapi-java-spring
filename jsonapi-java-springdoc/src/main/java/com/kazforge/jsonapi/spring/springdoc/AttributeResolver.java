@@ -16,6 +16,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import jakarta.validation.groups.Default;
 import jakarta.validation.metadata.CascadableDescriptor;
+import jakarta.validation.metadata.ContainerElementTypeDescriptor;
 import jakarta.validation.metadata.GroupConversionDescriptor;
 import jakarta.validation.metadata.PropertyDescriptor;
 import java.lang.annotation.Annotation;
@@ -144,27 +145,30 @@ final class AttributeResolver extends ModelResolver {
         use == Use.TYPED_PATCH
             && descriptor != null
             && descriptor.getElementClass() == PatchPresence.class;
-    if (descriptor == null || (!tracked && property.getPrimaryMember() != null)) {
+    if (descriptor == null
+        || (!tracked
+            && property.getPrimaryMember() != null
+            && schema.getItems().getItems() == null)) {
       return super.applyBeanValidatorAnnotations(
           property, schema, annotations, parent, applyNotNullAnnotations);
     }
 
-    // Swagger reads the first type argument, which is the list itself for PatchPresence.
+    // Swagger reads only the first type argument, which is the list itself for PatchPresence.
     // Write-only properties have no serialization-side member to read at all.
     boolean updated =
         super.applyBeanValidatorAnnotations(schema, annotations, parent, applyNotNullAnnotations);
     if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))
-        || (tracked && Scalars.replacesSchema(AnnotationsUtils.getSchemaAnnotation(annotations)))) {
+        || Scalars.replacesSchema(AnnotationsUtils.getSchemaAnnotation(annotations))) {
       return updated;
     }
     var items = Scalars.itemDescriptors(descriptor, tracked);
-    var constraints = Scalars.active(items, groups.toArray(Class<?>[]::new));
-    applyItemConstraints(schema.getItems(), constraints, property.getName());
-    return updated || !constraints.isEmpty();
+    return applyItemConstraints(schema.getItems(), items, property.getName()) || updated;
   }
 
   // Type-use constraints belong to the enclosing bean, independently of @Valid on the items.
-  void applyItemConstraints(Schema<?> items, List<Annotation> constraints, String name) {
+  boolean applyItemConstraints(
+      Schema<?> items, Set<ContainerElementTypeDescriptor> descriptors, String name) {
+    var constraints = Scalars.active(descriptors, groups.toArray(Class<?>[]::new));
     for (var constraint : constraints) {
       if (constraint instanceof Size
           || constraint instanceof Pattern
@@ -175,6 +179,14 @@ final class AttributeResolver extends ModelResolver {
         applyBeanValidatorAnnotations(items, new Annotation[] {constraint}, null, false);
       }
     }
+    boolean updated = !constraints.isEmpty();
+    if (items.getItems() != null) {
+      for (var descriptor : descriptors) {
+        var nested = descriptor.getConstrainedContainerElementTypes();
+        updated = applyItemConstraints(items.getItems(), nested, name) || updated;
+      }
+    }
+    return updated;
   }
 
   private @Nullable PropertyDescriptor descriptor(

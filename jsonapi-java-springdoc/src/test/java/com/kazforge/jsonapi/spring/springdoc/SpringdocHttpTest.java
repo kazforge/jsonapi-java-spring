@@ -230,6 +230,17 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void nestedListsUseTheEndpointGroupForRowsAndCells() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"contacts":{"matrix":%s}}}}
+        """;
+    checkContactRequest(body.formatted("[[]]"), 200, 400);
+    checkContactRequest(body.formatted("[[0]]"), 400, 200);
+    checkContactRequest(body.formatted("[[1]]"), 200, 200);
+  }
+
+  @Test
   void patchValidatesSuppliedListItems() throws Exception {
     var path = "/paths/~1deliveries~1{id}/patch/requestBody";
     var body =
@@ -239,6 +250,8 @@ class SpringdocHttpTest {
     for (var attributes :
         List.of(
             "{}",
+            "{\"matrix\":null}",
+            "{\"matrix\":[[1]]}",
             "{\"labels\":[\"ABC\"]}",
             "{\"scores\":null,\"ratings\":null}",
             "{\"scores\":[1],\"ratings\":[1]}")) {
@@ -250,6 +263,12 @@ class SpringdocHttpTest {
     var error = exchange("PATCH", "/deliveries/1", invalid, 400);
     assertEquals("/data/attributes/scores/0", error.at("/errors/0/source/pointer").asString());
     checkPayload(path, mapper.readTree(invalid), false);
+
+    var invalidMatrix = body.formatted("{\"matrix\":[[0]]}");
+    var matrixError = exchange("PATCH", "/deliveries/1", invalidMatrix, 400);
+    assertEquals(
+        "/data/attributes/matrix/0/0", matrixError.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(invalidMatrix), false);
 
     // Explicit item and property schemas both take precedence over @Positive.
     for (var field : List.of("ratings", "ranks")) {
@@ -325,7 +344,12 @@ class SpringdocHttpTest {
         """
         {"data":{"type":"deliveries","id":"1","attributes":{"destination":{"post-code":1,%s}}}}
         """;
-    for (var field : List.of("\"codes\":[1]", "\"initials\":[\"😀\"]", "\"aliases\":[\"ABC\"]")) {
+    for (var field :
+        List.of(
+            "\"matrix\":[[1]]",
+            "\"codes\":[1]",
+            "\"initials\":[\"😀\"]",
+            "\"aliases\":[\"ABC\"]")) {
       var request = body.formatted(field);
       exchange("POST", "/deliveries", request, 200);
       checkPayload(path, mapper.readTree(request), true);
@@ -335,6 +359,12 @@ class SpringdocHttpTest {
       exchange("POST", "/deliveries", request, 400);
       checkPayload(path, mapper.readTree(request), false);
     }
+    var invalidMatrix = body.formatted("\"matrix\":[[0]]");
+    var error = exchange("POST", "/deliveries", invalidMatrix, 400);
+    assertEquals(
+        "/data/attributes/destination/matrix/0/0", error.at("/errors/0/source/pointer").asString());
+    checkPayload(path, mapper.readTree(invalidMatrix), false);
+
     var overridden = body.formatted("\"ratings\":[0]");
     exchange("POST", "/deliveries", overridden, 400);
     checkPayload(path, mapper.readTree(overridden), true);

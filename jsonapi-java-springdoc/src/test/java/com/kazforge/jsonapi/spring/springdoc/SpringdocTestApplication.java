@@ -120,6 +120,7 @@ class SpringdocTestApplication {
   }
 
   public record ContactList(
+      List<@Size(min = 1) List<@Min(value = 1, groups = Create.class) Integer>> matrix,
       Contact unchecked,
       @Valid Contact checked,
       @Valid @ConvertGroup(from = Create.class, to = Default.class) Contact converted) {}
@@ -169,6 +170,9 @@ class SpringdocTestApplication {
     public @Nullable List<@Positive Integer> codes;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
+    public @Nullable List<List<@Min(1) Integer>> matrix;
+
+    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
     public @Nullable List<@Size(min = 2, max = 2) String> initials;
 
     @JsonProperty(access = JsonProperty.Access.WRITE_ONLY)
@@ -203,6 +207,7 @@ class SpringdocTestApplication {
       @JsonApiId String id,
       @JsonApiAttribute @Valid @Nullable AddressEdit address,
       @JsonApiAttribute PatchPresence<List<Address>> stops,
+      @JsonApiAttribute PatchPresence<List<List<@Min(1) Integer>>> matrix,
       @JsonApiAttribute PatchPresence<List<@Min(10) @Min(2) @Max(20) @Max(30) Integer>> weights,
       @JsonApiAttribute
           PatchPresence<List<@Positive @Max(value = 0, groups = Create.class) Integer>> scores,
