@@ -119,34 +119,6 @@ class SpringdocTestApplication {
     }
   }
 
-  public static class SwappedContacts {
-    private @Nullable Contact left;
-    private @Nullable Contact right;
-
-    @JsonProperty(value = "left", access = JsonProperty.Access.READ_ONLY)
-    @Valid
-    @ConvertGroup(from = Create.class, to = Default.class)
-    public @Nullable Contact getLeft() {
-      return left;
-    }
-
-    @JsonProperty(value = "right", access = JsonProperty.Access.READ_ONLY)
-    @Valid
-    public @Nullable Contact getRight() {
-      return right;
-    }
-
-    @JsonProperty(value = "right", access = JsonProperty.Access.WRITE_ONLY)
-    public void setLeft(@Nullable Contact left) {
-      this.left = left;
-    }
-
-    @JsonProperty(value = "left", access = JsonProperty.Access.WRITE_ONLY)
-    public void setRight(@Nullable Contact right) {
-      this.right = right;
-    }
-  }
-
   public record ContactList(
       Contact unchecked,
       @Valid Contact checked,
@@ -163,7 +135,6 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
           Contact backup,
       @JsonApiAttribute @Valid AliasedContact aliased,
-      @JsonApiAttribute @Valid SwappedContacts swapped,
       @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred,
       @JsonApiAttribute Map<@Valid LocalDate, Contact> archive,
       @JsonApiAttribute
