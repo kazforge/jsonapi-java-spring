@@ -152,6 +152,10 @@ class SpringdocHttpTest {
         message::toString);
   }
 
+  private void assertPlainString(JsonNode schema) {
+    assertEquals(mapper.createObjectNode().put("type", "string"), schema);
+  }
+
   private JsonNode payload(String path) {
     return data(spec, spec.at(path));
   }
@@ -445,6 +449,15 @@ class SpringdocHttpTest {
     assertTrue(payload(editorialPath).at("/properties/attributes/properties/headline").isObject());
     assertTrue(payload(directoryPath).at("/properties/attributes/properties/phone").isObject());
 
+    var directoryId = payload(directoryPath).at("/properties/id");
+    assertEquals("string", directoryId.path("type").asString());
+    assertEquals("Directory key", directoryId.path("description").asString());
+    assertFalse(directoryId.has("format"));
+    var card = exchange("GET", "/directory-card", null, 200);
+    assertEquals("unlisted", card.at("/data/id").asString());
+    assertEquals(card.at("/data/id"), directoryId.path("example"));
+    assertPlainString(payload(editorialPath).at("/properties/id"));
+
     var publishing = exchange("GET", "/v3/api-docs/publishing", null, 200);
     assertTrue(publishing.at(directoryPath).isMissingNode());
     assertReference(editorial, publishing.at(editorialPath));
@@ -453,6 +466,8 @@ class SpringdocHttpTest {
   @Test
   void create() throws Exception {
     var input = payload("/paths/~1articles/post/requestBody");
+    assertFalse(input.path("properties").has("id"));
+    assertEquals("id", input.at("/not/required/0").asString());
     assertEquals("title", input.at("/properties/attributes/required/0").asString());
     assertEquals(200, input.at("/properties/attributes/properties/title/maxLength").asInt());
     var code = input.at("/properties/attributes/properties/code");
@@ -535,7 +550,7 @@ class SpringdocHttpTest {
     assertEquals(name, parameter.path("name").asString());
     assertEquals("path", parameter.path("in").asString());
     assertTrue(parameter.path("required").asBoolean());
-    assertEquals(mapper.createObjectNode().put("type", "string"), parameter.path("schema"));
+    assertPlainString(parameter.path("schema"));
   }
 
   @Test
@@ -560,7 +575,8 @@ class SpringdocHttpTest {
     checkPayload("/paths/~1articles~1{id}/patch/requestBody", edit, true);
     exchange("PATCH", "/articles/42", edit.toString(), 200);
     assertTrue(payload("/paths/~1articles~1{id}/patch/responses/200").isObject());
-    var attrs = payload("/paths/~1articles~1{id}/patch/requestBody").at("/properties/attributes");
+    var input = payload("/paths/~1articles~1{id}/patch/requestBody");
+    var attrs = input.at("/properties/attributes");
     assertFalse(attrs.has("required"));
     assertEquals(200, attrs.at("/properties/title/maxLength").asInt());
     assertEquals(12, attrs.at("/properties/body/maxLength").asInt());
@@ -587,6 +603,30 @@ class SpringdocHttpTest {
       var error = exchange("PATCH", "/articles/42", request, 400);
       checkPayload("/paths/~1articles~1{id}/patch/responses/400", error, true);
     }
+  }
+
+  @Test
+  void idExamplesStayStringsDespiteJavaSchemaTypes() {
+    var clientId = payload("/paths/~1manual/post/requestBody").at("/properties/id");
+    assertEquals("Client ID", clientId.path("description").asString());
+    assertEquals("string", clientId.path("type").asString());
+    assertEquals(mapper.valueToTree("5"), clientId.path("example"));
+
+    var input = payload("/paths/~1articles~1{id}/patch/requestBody");
+    assertTrue(input.path("required").values().contains(mapper.valueToTree("id")));
+    var articleId = input.at("/properties/id");
+    assertEquals("string", articleId.path("type").asString());
+    assertEquals("Article number", articleId.path("description").asString());
+    assertEquals(mapper.valueToTree("42"), articleId.path("example"));
+    assertFalse(articleId.has("format"));
+
+    var id = payload("/paths/~1books/get/responses/200").at("/properties/id");
+    assertEquals("string", id.path("type").asString());
+    assertEquals("Book number", id.path("description").asString());
+    assertEquals(mapper.valueToTree(List.of("1", "7")), id.path("examples"));
+    assertEquals(id, payload("/paths/~1books/post/requestBody").at("/properties/id"));
+    assertEquals(id, payload("/paths/~1titles~1{id}/patch/requestBody").at("/properties/id"));
+    assertPlainString(payload("/paths/~1books~1{id}/patch/requestBody").at("/properties/id"));
   }
 
   @Test
@@ -642,7 +682,15 @@ class SpringdocHttpTest {
         "/articles/42/author",
         response.at("/data/0/relationships/author/links/related/href").asString());
     assertEquals("people", response.at("/data/0/relationships/author/data/type").asString());
+    var author = "/properties/relationships/properties/author/properties/data/properties/id";
     var list = payload("/paths/~1articles/get/responses/200");
+    var id = resolve(spec, list.path("items")).at(author);
+    assertEquals("string", id.path("type").asString());
+    assertEquals("uuid", id.path("format").asString());
+    assertEquals("Contributor ID", id.path("description").asString());
+    assertEquals(response.at("/data/0/relationships/author/data/id"), id.path("example"));
+    assertEquals(id, payload("/paths/~1articles/post/requestBody").at(author));
+    assertEquals(id, spec.at("/components/schemas/JsonApi.Person.ResponseResource/properties/id"));
     assertEquals("array", list.path("type").asString());
     assertFalse(
         resolve(spec, list.path("items"))
@@ -712,6 +760,12 @@ class SpringdocHttpTest {
     assertEquals(2, response.path("included").size());
     var links =
         payload("/paths/~1sections/get/responses/200").at("/properties/relationships/properties");
+    assertEquals(
+        payload("/paths/~1books/get/responses/200").at("/properties/id"),
+        links.at("/book/properties/data/properties/id"));
+    assertEquals("7", response.at("/data/relationships/book/data/id").asString());
+    assertPlainString(links.at("/draft/properties/data/properties/id"));
+    assertEquals("9", response.at("/data/relationships/draft/data/id").asString());
     assertTrue(links.has("lead"));
     assertFalse(links.has("parent"));
     assertEquals("1", response.at("/data/relationships/parent/data/id").asString());
@@ -750,6 +804,8 @@ class SpringdocHttpTest {
   void linkage() throws Exception {
     var one = payload("/paths/~1author/get/responses/200");
     assertEquals("object", one.path("type").asString());
+    assertPlainString(one.at("/properties/id"));
+    assertPlainString(one.at("/properties/lid"));
     assertEquals("people", exchange("GET", "/author", null, 200).at("/data/type").asString());
     var replace = payload("/paths/~1author/patch/requestBody");
     assertEquals(replace, payload("/paths/~1author/patch/responses/200"));
@@ -787,6 +843,7 @@ class SpringdocHttpTest {
     var item = errors.at("/properties/errors/items/properties");
     assertEquals("string", item.at("/source/properties/pointer/type").asString());
     assertEquals("string", item.at("/status/type").asString());
+    assertPlainString(item.path("id"));
     assertFalse(item.has("additionalMembers"));
     assertFalse(errors.at("/properties").has("envelope"));
     assertFalse(errors.at("/properties/errors").has("maxItems"));
@@ -1007,6 +1064,9 @@ class SpringdocHttpTest {
       exchange("PATCH", "/authors/42", request, valid ? 200 : 400);
       checkPayload(path, mapper.readTree(request), valid);
     }
+    assertEquals(
+        spec.at("/components/schemas/JsonApi.Person.ResponseResource/properties/id"),
+        linkage.at("/items/properties/id"));
     assertEquals(1, linkage.path("minItems").asInt());
     assertEquals(2, linkage.path("maxItems").asInt());
   }

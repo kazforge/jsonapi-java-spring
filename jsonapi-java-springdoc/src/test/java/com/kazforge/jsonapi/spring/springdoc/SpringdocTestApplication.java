@@ -68,8 +68,12 @@ class SpringdocTestApplication {
   }
 
   static class Directory {
+    static final UUID UNLISTED = new UUID(0, 0);
+
     @JsonApiResource(type = "directory-cards")
-    public record Card(@JsonApiId String id, @JsonApiAttribute String phone) {}
+    public record Card(
+        @JsonApiId @Schema(description = "Directory key", example = "unlisted") UUID key,
+        @JsonApiAttribute String phone) {}
   }
 
   @JsonApiResource(type = "people")
@@ -77,7 +81,12 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "contributors")
   public record Person(
-      @JsonApiId UUID id,
+      @JsonApiId
+          @Schema(
+              description = "Contributor ID",
+              format = "uuid",
+              example = "11111111-1111-4111-8111-111111111111")
+          UUID id,
       @JsonApiAttribute String name,
       @JsonApiRelationship ResourceReference<Book, String> book) {}
 
@@ -182,10 +191,13 @@ class SpringdocTestApplication {
       @JsonApiId String id,
       @JsonApiRelationship @Schema(hidden = true) ResourceReference<Section, String> parent,
       @JsonApiRelationship ResourceReference<Article, String> lead,
-      @JsonApiRelationship ResourceReference<Book, String> book) {}
+      @JsonApiRelationship ResourceReference<Opaque, String> draft,
+      @JsonApiRelationship Book book) {}
 
   @JsonApiResource(type = "articles")
   public record NewArticle(
+      @JsonApiId @Schema(implementation = Long.class, description = "Client ID", example = "5")
+          @Nullable String key,
       @JsonApiAttribute @NotBlank @Size(max = 200) String title,
       @JsonApiAttribute @Min(1) @Max(7) @Nullable Integer rating,
       @JsonApiAttribute
@@ -201,7 +213,10 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "articles")
   public record Changes(
-      @JsonApiId String id,
+      @JsonApiId
+          @JsonProperty("article-number")
+          @Schema(type = "integer", description = "Article number", example = "42")
+          Long number,
       @JsonProperty("title")
           @JsonApiAttribute
           @Schema(description = "Short title")
@@ -238,7 +253,8 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "articles")
   public record Opaque(
-      @JsonApiId String id, @JsonApiRelationship @Nullable ResourceIdentifier editor) {}
+      @JsonApiId @Schema(description = "Draft ID") String id,
+      @JsonApiRelationship @Nullable ResourceIdentifier editor) {}
 
   @JsonApiResource(type = "books")
   public static class Book {
@@ -246,6 +262,10 @@ class SpringdocTestApplication {
     private @Nullable String title;
 
     @JsonApiId
+    @Schema(
+        types = {"integer"},
+        description = "Book number",
+        examples = {"1", "7"})
     public @Nullable String getId() {
       return id;
     }
@@ -417,6 +437,8 @@ class SpringdocTestApplication {
             .register(Article.class, SpringdocTestApplication::articleLinks)
             .build();
     return JsonApiJackson3.builder(configured)
+        .identifierConverter(
+            value -> Directory.UNLISTED.equals(value) ? "unlisted" : Objects.toString(value, null))
         .representationPolicy(policy())
         .decorators(decorators)
         .build();
@@ -742,7 +764,8 @@ class SpringdocTestApplication {
           "2",
           ResourceReference.ofId("1"),
           ResourceReference.ofResource(lead),
-          ResourceReference.ofId("7"));
+          ResourceReference.ofId("9"),
+          newBook("7", "Book"));
     }
 
     @GetMapping("/articles/editorial-card")
@@ -752,7 +775,7 @@ class SpringdocTestApplication {
 
     @GetMapping("/directory-card")
     Directory.Card directoryCard() {
-      return new Directory.Card("2", "555");
+      return new Directory.Card(Directory.UNLISTED, "555");
     }
 
     @GetMapping("/books")
