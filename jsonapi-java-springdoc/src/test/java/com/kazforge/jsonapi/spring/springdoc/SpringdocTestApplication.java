@@ -190,7 +190,8 @@ class SpringdocTestApplication {
   public record Section(
       @JsonApiId String id,
       @JsonApiRelationship @Schema(hidden = true) ResourceReference<Section, String> parent,
-      @JsonApiRelationship ResourceReference<Article, String> lead,
+      @JsonApiRelationship Article lead,
+      @JsonApiRelationship List<Editorial.Card> cards,
       @JsonApiRelationship ResourceReference<Opaque, String> draft,
       @JsonApiRelationship Book book) {}
 
@@ -494,6 +495,7 @@ class SpringdocTestApplication {
                     RelationshipAllowance.of("articles", "author"),
                     RelationshipAllowance.of("people", "book"),
                     RelationshipAllowance.of("sections", "parent"),
+                    RelationshipAllowance.of("sections", "cards"),
                     RelationshipAllowance.of("sections", "lead"))))
         .withMaxIncludeDepth(2)
         .withMaxIncludedResources(2);
@@ -759,13 +761,18 @@ class SpringdocTestApplication {
 
     @GetMapping("/sections")
     Section section() {
-      var lead = articleWithAuthor(null);
       return new Section(
           "2",
           ResourceReference.ofId("1"),
-          ResourceReference.ofResource(lead),
+          articleWithAuthor(null),
+          List.of(editorialCard()),
           ResourceReference.ofId("9"),
           newBook("7", "Book"));
+    }
+
+    @PostMapping("/sections")
+    Section createSection(@RequestBody Section input) {
+      return section();
     }
 
     @GetMapping("/articles/editorial-card")

@@ -92,49 +92,34 @@ record Documents(
     try {
       var staged = ModelCopy.deepCopy(operation);
       var schemas = new WireSchemas(runtime, validator, components, names.get());
-      var attributes = mediaTypes(handler);
+      var method = mapping.method()[0];
       var unsupportedReason =
-          projectResponses(
-              staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
-      if (unsupportedReason != null) {
-        // A missing writer description doesn't invalidate the handler's explicit query bindings.
-        var fallback = ModelCopy.deepCopy(operation);
-        var queries = new WireSchemas(runtime, validator, components, names.get());
-        queryParameters(fallback, handler, queries);
-        queries.publish();
-        return skip(fallback, handler, unsupportedReason);
-      }
+          projectBodies(staged, handler, schemas, endpoint, method, body, errorBodies);
       if (errorBodies) {
         schemas.publish();
         return staged;
       }
-      var method = mapping.method()[0];
-      var request = staged.getRequestBody();
-      if (body != null && request != null && request.get$ref() == null) {
-        var type = body.getGenericParameterType();
-        request.setContent(
-            merge(
-                request.getContent(),
-                type,
-                requestOverrides(handler, body, attributes),
-                () ->
-                    linkage
-                        ? schemas.linkage(type)
-                        : input(schemas, endpoint, handler, method, body)));
+      if (unsupportedReason == null) {
+        protocolErrors(staged.getResponses(), schemas, endpoint, method, body != null);
+      } else {
+        // Keep known response queries even when Core cannot describe the request.
+        staged.setRequestBody(operation.getRequestBody());
+        staged.setResponses(operation.getResponses());
+        schemas = schemas.queriesOnly();
       }
-      protocolErrors(staged.getResponses(), schemas, endpoint, method, body != null);
       queryParameters(staged, handler, schemas);
-      if (!schemas.notes.isEmpty()) {
+      var notes = schemas.notes;
+      if (!notes.isEmpty()) {
         LOGGER.log(
             System.Logger.Level.DEBUG,
             () ->
                 "JSON:API schema for "
                     + handler.getShortLogMessage()
                     + ": "
-                    + String.join(", ", schemas.notes));
+                    + String.join(", ", notes));
       }
       schemas.publish();
-      return staged;
+      return unsupportedReason == null ? staged : skip(staged, handler, unsupportedReason);
     } catch (UnsupportedOperationException ex) {
       return skip(
           operation,
@@ -231,21 +216,37 @@ record Documents(
     return code.startsWith("4") || code.startsWith("5");
   }
 
-  private @Nullable String projectResponses(
-      ApiResponses target,
+  private @Nullable String projectBodies(
+      Operation staged,
       HandlerMethod handler,
       WireSchemas schemas,
-      boolean linkage,
-      MethodAttributes attributes,
+      JsonApiEndpoint endpoint,
+      RequestMethod method,
+      @Nullable MethodParameter body,
       boolean errorBodies) {
+    boolean linkage = endpoint.primaryDataContext() == PrimaryDataContext.RELATIONSHIP;
+    var attributes = mediaTypes(handler);
     try {
-      responses(target, handler, schemas, linkage, attributes, errorBodies);
+      responses(staged.getResponses(), handler, schemas, linkage, attributes, errorBodies);
+      var request = staged.getRequestBody();
+      if (!errorBodies && body != null && request != null && request.get$ref() == null) {
+        var type = body.getGenericParameterType();
+        request.setContent(
+            merge(
+                request.getContent(),
+                type,
+                requestOverrides(handler, body, attributes),
+                () ->
+                    linkage
+                        ? schemas.linkage(type)
+                        : input(schemas, endpoint, handler, method, body)));
+      }
       return null;
-    } catch (UnsupportedOperationException ex) {
+    } catch (UnsupportedOperationException | JsonApiMappingException ex) {
       if (errorBodies) {
         throw ex;
       }
-      return Objects.requireNonNullElse(ex.getMessage(), "Unsupported response");
+      return Objects.requireNonNullElse(ex.getMessage(), "Unsupported JSON:API mapping");
     }
   }
 

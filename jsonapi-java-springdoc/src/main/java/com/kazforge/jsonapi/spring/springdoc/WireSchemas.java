@@ -58,6 +58,13 @@ final class WireSchemas {
     this.names = names;
   }
 
+  WireSchemas queriesOnly() {
+    var queries = new WireSchemas(runtime, validator, components, names);
+    queries.collectionResponse = collectionResponse;
+    queries.standardQueryNames.addAll(standardQueryNames);
+    return queries;
+  }
+
   // Commit only new definitions once the entire operation is supported.
   void publish() {
     if (additions.getSchemas() == null) {

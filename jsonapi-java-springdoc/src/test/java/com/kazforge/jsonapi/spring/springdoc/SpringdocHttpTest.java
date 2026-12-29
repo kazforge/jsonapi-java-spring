@@ -755,6 +755,15 @@ class SpringdocHttpTest {
 
   @Test
   void includedResourcesFollowTheConfiguredPolicy() throws Exception {
+    var queries = queryParameters(spec.at("/paths/~1sections/get"));
+    assertEquals(
+        Set.of(
+            "fields[sections]",
+            "fields[articles]",
+            "fields[people]",
+            "fields[editorial-cards]",
+            "include"),
+        queries.keySet());
     var response = exchange("GET", "/sections?include=lead.author", null, 200);
     checkPayload("/paths/~1sections/get/responses/200", response, true);
     assertEquals(2, response.path("included").size());
@@ -769,9 +778,24 @@ class SpringdocHttpTest {
     assertTrue(links.has("lead"));
     assertFalse(links.has("parent"));
     assertEquals("1", response.at("/data/relationships/parent/data/id").asString());
-    assertEquals(List.of("articles", "people"), includedTypes("sections"));
+    assertEquals(List.of("articles", "editorial-cards", "people"), includedTypes("sections"));
     assertEquals(List.of("books", "people"), includedTypes("articles"));
     exchange("GET", "/sections?include=book", null, 400);
+  }
+
+  @Test
+  void responseQueriesSurviveAnUnsupportedCreateMapping() throws Exception {
+    var create = spec.at("/paths/~1sections/post");
+    assertEquals(queryParameters(spec.at("/paths/~1sections/get")), queryParameters(create));
+    assertTrue(create.at("/requestBody/content").has("application/json"));
+    var response =
+        exchange(
+            "POST",
+            "/sections?include=cards&fields%5Bsections%5D=cards&fields%5Beditorial-cards%5D=headline",
+            "{\"data\":{\"type\":\"sections\",\"id\":\"2\"}}",
+            200);
+    assertEquals("1", response.at("/data/relationships/cards/data/0/id").asString());
+    assertEquals("News", response.at("/included/0/attributes/headline").asString());
   }
 
   @Test
