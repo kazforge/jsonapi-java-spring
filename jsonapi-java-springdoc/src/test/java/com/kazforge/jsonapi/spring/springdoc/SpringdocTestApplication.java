@@ -64,7 +64,10 @@ class SpringdocTestApplication {
 
   static class Editorial {
     @JsonApiResource(type = "editorial-cards")
-    public record Card(@JsonApiId String id, @JsonApiAttribute String headline) {}
+    public record Card(
+        @JsonApiId String id,
+        @JsonApiAttribute String headline,
+        @JsonApiAttribute String summary) {}
   }
 
   static class Directory {
@@ -777,7 +780,7 @@ class SpringdocTestApplication {
 
     @GetMapping("/articles/editorial-card")
     Editorial.Card editorialCard() {
-      return new Editorial.Card("1", "News");
+      return new Editorial.Card("1", "News", "Daily highlights");
     }
 
     @GetMapping("/directory-card")

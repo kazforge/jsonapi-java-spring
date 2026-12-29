@@ -794,7 +794,9 @@ class SpringdocHttpTest {
             "/sections?include=cards&fields%5Bsections%5D=cards&fields%5Beditorial-cards%5D=headline",
             "{\"data\":{\"type\":\"sections\",\"id\":\"2\"}}",
             200);
+    assertEquals(Set.of("cards"), response.at("/data/relationships").propertyNames());
     assertEquals("1", response.at("/data/relationships/cards/data/0/id").asString());
+    assertEquals(Set.of("headline"), response.at("/included/0/attributes").propertyNames());
     assertEquals("News", response.at("/included/0/attributes/headline").asString());
   }
 
