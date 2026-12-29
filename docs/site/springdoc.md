@@ -67,11 +67,6 @@ These parameters use comma-separated values. Use `@Parameter` to document allowe
 `@Schema(hidden = true)` leaves MVC binding unchanged. PATCH schemas reject hidden
 members along with other undocumented fields.
 
-Request schemas join Core's description with Jackson's deserialization property model, so
-input-only members keep their wire names, types, item constraints, and Swagger annotations.
-Read-only members stay out of PATCH request schemas, and write-only members stay out of
-response schemas.
-
 Declare fixed statuses with `@ResponseStatus` or `@ApiResponse`. For example,
 `@ApiResponse(responseCode = "409", description = "Conflict")` documents a conflict
 without changing the request or success schema. A dynamic `ResponseEntity` success uses

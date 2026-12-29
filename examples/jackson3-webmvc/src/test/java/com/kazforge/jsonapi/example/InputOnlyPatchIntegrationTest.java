@@ -31,7 +31,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Typed PATCH binding for members that only exist on the deserialization side. */
@@ -68,6 +67,22 @@ class InputOnlyPatchIntegrationTest {
                     .formatted(attributes)));
   }
 
+  private void assertPatchError(String attributes, String code, String pointer) throws Exception {
+    var response =
+        patchAttributes(attributes)
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentType(JSON_API))
+            .andReturn()
+            .getResponse();
+    var errors = MAPPER.readTree(response.getContentAsByteArray()).path("errors");
+    assertEquals(1, errors.size());
+    var error = errors.at("/0");
+    assertEquals(code, error.path("code").asString());
+    assertEquals(pointer, error.at("/source/pointer").asString());
+    assertFalse(error.has("detail"));
+    assertNull(controller.last);
+  }
+
   @Test
   void omissionLeavesEveryInputOnlyMemberUnbound() throws Exception {
     patchAttributes("{}").andExpect(status().isNoContent());
@@ -78,6 +93,8 @@ class InputOnlyPatchIntegrationTest {
     assertNull(bound.writeOnly());
     assertTrue(bound.setterWrapped().isOmitted());
     assertTrue(bound.writeOnlyWrapped().isOmitted());
+    assertNull(bound.readOnly());
+    assertTrue(bound.readOnlyWrapped().isOmitted());
   }
 
   @Test
@@ -107,33 +124,14 @@ class InputOnlyPatchIntegrationTest {
   @ParameterizedTest
   @ValueSource(strings = {"creator-only", "setter-only", "write-only"})
   void plainInputOnlyMembersRejectExplicitNullAtTheirOwnPointer(String name) throws Exception {
-    var response =
-        patchAttributes("{\"" + name + "\":null}")
-            .andExpect(status().isBadRequest())
-            .andExpect(content().contentType(JSON_API))
-            .andReturn()
-            .getResponse();
-    var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
-    assertEquals("UNSUPPORTED_ATTRIBUTE_VALUE", error.path("code").asString());
-    assertEquals("/data/attributes/" + name, error.at("/source/pointer").asString());
-    assertFalse(error.has("detail"));
-    assertNull(controller.last);
+    assertPatchError(
+        "{\"" + name + "\":null}", "UNSUPPORTED_ATTRIBUTE_VALUE", "/data/attributes/" + name);
   }
 
   @Test
   void validationReportsInputOnlyMembersAtTheirWirePointer() throws Exception {
-    var response =
-        patchAttributes("{\"write-only-wrapped\":\" \"}")
-            .andExpect(status().isBadRequest())
-            .andExpect(content().contentType(JSON_API))
-            .andReturn()
-            .getResponse();
-    JsonNode errors = MAPPER.readTree(response.getContentAsByteArray()).path("errors");
-    assertEquals(1, errors.size());
-    assertEquals("INVALID_FIELD", errors.at("/0/code").asString());
-    assertEquals("/data/attributes/write-only-wrapped", errors.at("/0/source/pointer").asString());
-    assertFalse(errors.at("/0").has("detail"));
-    assertNull(controller.last);
+    assertPatchError(
+        "{\"write-only-wrapped\":\" \"}", "INVALID_FIELD", "/data/attributes/write-only-wrapped");
   }
 
   @ParameterizedTest
@@ -148,25 +146,7 @@ class InputOnlyPatchIntegrationTest {
           """)
   void suppliedReadOnlyMembersFailAtTheirOwnPointer(String name, String attributes)
       throws Exception {
-    var response =
-        patchAttributes(attributes)
-            .andExpect(status().isBadRequest())
-            .andExpect(content().contentType(JSON_API))
-            .andReturn()
-            .getResponse();
-    var error = MAPPER.readTree(response.getContentAsByteArray()).at("/errors/0");
-    assertEquals("NON_DESERIALIZABLE_PROPERTY", error.path("code").asString());
-    assertEquals("/data/attributes/" + name, error.at("/source/pointer").asString());
-    assertFalse(error.has("detail"));
-    assertNull(controller.last);
-  }
-
-  @Test
-  void omittingReadOnlyMembersStaysValid() throws Exception {
-    patchAttributes("{\"creator-only\":\"Ada\"}").andExpect(status().isNoContent());
-    var bound = Objects.requireNonNull(controller.last);
-    assertNull(bound.readOnly());
-    assertTrue(bound.readOnlyWrapped().isOmitted());
+    assertPatchError(attributes, "NON_DESERIALIZABLE_PROPERTY", "/data/attributes/" + name);
   }
 
   @RestController

@@ -1378,7 +1378,8 @@ class SpringdocHttpTest {
             + "{\"note\":\"Ada\",\"headline\":\"News\",\"tags\":[\"ab\"],\"ranks\":[1],"
             + "\"token\":\"secret\",\"body\":\"Hi\"}}}";
     checkPayload(path, mapper.readTree(valid), true);
-    exchange("PATCH", "/input-only/42", valid, 200);
+    var patched = exchange("PATCH", "/input-only/42", valid, 200);
+    assertEquals("Hi", patched.at("/data/attributes/body").asString());
 
     // MVC still enforces the Java constraint the explicit item schema overrides.
     var overridden = prefix + "{\"ranks\":[0]}}}";
@@ -1411,6 +1412,27 @@ class SpringdocHttpTest {
     var document = exchange("GET", "/drafts/1", null, 200);
     checkPayload(path, document, true);
     assertFalse(document.at("/data/attributes").has("token"));
+  }
+
+  @Test
+  void cascadedMemberWithDifferentGetterAndSetterNamesKeepsRequestGroups() throws Exception {
+    for (var path :
+        List.of(
+            "/paths/~1contacts/post/requestBody", "/paths/~1contacts~1draft/post/requestBody")) {
+      var aliased = resolve(spec, payload(path).at("/properties/attributes/properties/aliased"));
+      var contact = resolve(spec, aliased.at("/properties/read-contact"));
+      assertEquals(mapper.valueToTree(List.of("email")), contact.path("required"), path);
+    }
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"aliased":{"write-contact":%s}}}}
+        """;
+    var valid = body.formatted("{\"email\":\"a@b.net\"}");
+    var missingEmail = body.formatted("{\"phone\":\"123\"}");
+    for (var endpoint : List.of("/contacts", "/contacts/draft")) {
+      exchange("POST", endpoint, valid, 200);
+      exchange("POST", endpoint, missingEmail, 400);
+    }
   }
 
   @Test

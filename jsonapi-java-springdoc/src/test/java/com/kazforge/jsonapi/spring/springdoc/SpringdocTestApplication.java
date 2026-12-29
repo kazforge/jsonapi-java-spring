@@ -103,6 +103,22 @@ class SpringdocTestApplication {
 
   public record Contact(@NotNull(groups = Create.class) String phone, @NotNull String email) {}
 
+  public static class AliasedContact {
+    private @Nullable Contact contact;
+
+    @JsonProperty(value = "read-contact", access = JsonProperty.Access.READ_ONLY)
+    @Valid
+    @ConvertGroup(from = Create.class, to = Default.class)
+    public @Nullable Contact getContact() {
+      return contact;
+    }
+
+    @JsonProperty(value = "write-contact", access = JsonProperty.Access.WRITE_ONLY)
+    public void setContact(@Nullable Contact contact) {
+      this.contact = contact;
+    }
+  }
+
   public record ContactList(
       Contact unchecked,
       @Valid Contact checked,
@@ -118,6 +134,7 @@ class SpringdocTestApplication {
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
           Contact backup,
+      @JsonApiAttribute @Valid AliasedContact aliased,
       @JsonApiAttribute @Schema(ref = "#/components/schemas/Contact") Contact preferred,
       @JsonApiAttribute Map<@Valid LocalDate, Contact> archive,
       @JsonApiAttribute
@@ -372,6 +389,10 @@ class SpringdocTestApplication {
 
     public String getId() {
       return id;
+    }
+
+    public PatchPresence<String> getBody() {
+      return body;
     }
 
     public @Nullable String getComputed() {
@@ -915,7 +936,9 @@ class SpringdocTestApplication {
     @PatchMapping("/input-only/{id}")
     @JsonApiPatchTarget("articles")
     Article editInputOnly(@Valid @RequestBody InputOnlyChanges changes) {
-      return article(changes.getId(), null);
+      var body =
+          changes.getBody() instanceof PatchPresence.Present<String>(var value) ? value : null;
+      return article(changes.getId(), body);
     }
 
     @GetMapping("/drafts/{id}")
