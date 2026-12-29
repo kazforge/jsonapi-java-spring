@@ -267,7 +267,15 @@ class SpringdocHttpTest {
         {"data":{"type":"deliveries","id":"1","attributes":{"address":%s}}}
         """;
     var changes =
-        Map.of("{}", "Old", "{\"street\":null}", "cleared", "{\"street\":\"Baker\"}", "Baker");
+        Map.of(
+            "{}",
+            "Old",
+            "{\"weights\":[10]}",
+            "Old",
+            "{\"street\":null}",
+            "cleared",
+            "{\"street\":\"Baker\"}",
+            "Baker");
     for (var change : changes.entrySet()) {
       var request = body.formatted(change.getKey());
       var response = exchange("PATCH", "/deliveries/1", request, 200);
@@ -275,7 +283,8 @@ class SpringdocHttpTest {
           change.getValue(), response.at("/data/attributes/destination/street").asString());
       checkPayload(path, mapper.readTree(request), true);
     }
-    for (var change : List.of("{\"street\":\"Longer\"}", "{\"post-code\":null}")) {
+    for (var change :
+        List.of("{\"street\":\"Longer\"}", "{\"post-code\":null}", "{\"weights\":[9]}")) {
       var request = body.formatted(change);
       exchange("PATCH", "/deliveries/1", request, 400);
       checkPayload(path, mapper.readTree(request), false);

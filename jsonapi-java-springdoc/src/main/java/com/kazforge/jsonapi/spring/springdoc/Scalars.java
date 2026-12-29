@@ -308,14 +308,21 @@ final class Scalars {
       @Nullable PropertyDescriptor property,
       io.swagger.v3.oas.annotations.media.@Nullable Schema override,
       @Nullable ArraySchema array) {
-    if (property == null
-        || !Collection.class.isAssignableFrom(attribute.javaHint())
+    if (!Collection.class.isAssignableFrom(attribute.javaHint())
         || replacesSchema(override)
         || replacesItems(array)) {
       return Set.of();
     }
+    return itemDescriptors(property, attribute.omission() == Omission.TRACKED);
+  }
+
+  static Set<ContainerElementTypeDescriptor> itemDescriptors(
+      @Nullable PropertyDescriptor property, boolean tracked) {
+    if (property == null) {
+      return Set.of();
+    }
     var elements = property.getConstrainedContainerElementTypes();
-    if (attribute.omission() == Omission.TRACKED) {
+    if (tracked) {
       // PatchPresence has one type argument, the supplied collection.
       return elements.stream()
           .findFirst()
@@ -455,7 +462,7 @@ final class Scalars {
         tracked ? property.getConstrainedContainerElementTypes() : List.of(property), groups);
   }
 
-  private static List<Annotation> active(
+  static List<Annotation> active(
       Collection<? extends ElementDescriptor> descriptors, Class<?>... groups) {
     if (groups.length == 0) {
       return List.of();

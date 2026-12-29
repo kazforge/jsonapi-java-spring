@@ -129,22 +129,29 @@ final class AttributeResolver extends ModelResolver {
       Annotation[] annotations,
       Schema parent,
       boolean applyNotNullAnnotations) {
-    if (groups.isEmpty()
-        || owner == null
-        || schema.getItems() == null
-        || property.getPrimaryMember() != null) {
+    var descriptor =
+        !groups.isEmpty() && owner != null && schema.getItems() != null
+            ? descriptor(owner, property)
+            : null;
+    boolean tracked =
+        use == Use.TYPED_PATCH
+            && descriptor != null
+            && descriptor.getElementClass() == PatchPresence.class;
+    if (descriptor == null || (!tracked && property.getPrimaryMember() != null)) {
       return super.applyBeanValidatorAnnotations(
           property, schema, annotations, parent, applyNotNullAnnotations);
     }
 
-    // Swagger cannot read item annotations from the serialization side of a write-only property.
+    // Swagger reads the first type argument, which is the list itself for PatchPresence.
+    // Write-only properties have no serialization-side member to read at all.
     boolean updated =
         super.applyBeanValidatorAnnotations(schema, annotations, parent, applyNotNullAnnotations);
-    if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))) {
+    if (Scalars.replacesItems(AnnotationsUtils.getArraySchemaAnnotation(annotations))
+        || (tracked && Scalars.replacesSchema(AnnotationsUtils.getSchemaAnnotation(annotations)))) {
       return updated;
     }
-    var descriptor = descriptor(owner, property);
-    var constraints = Scalars.active(descriptor, true, groups.toArray(Class<?>[]::new));
+    var items = Scalars.itemDescriptors(descriptor, tracked);
+    var constraints = Scalars.active(items, groups.toArray(Class<?>[]::new));
     applyItemConstraints(schema.getItems(), constraints, property.getName());
     return updated || !constraints.isEmpty();
   }
