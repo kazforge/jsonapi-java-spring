@@ -276,7 +276,6 @@ final class Scalars {
     if (override != null) {
       type.ctxAnnotations(new Annotation[] {override});
     }
-    boolean projectItems = items.stream().anyMatch(ElementDescriptor::hasConstraints);
     var variants = new HashSet<String>();
     // A changed child reference can also change its parent. Let Swagger rebuild references,
     // including cycles, only while another model needs a distinct name.
@@ -287,8 +286,8 @@ final class Scalars {
       Schema<?> value = context.resolve(type);
       conflicts = schemas.stageAttribute(context, nativeModels);
       if (conflicts.isEmpty()) {
-        if (projectItems && value.getItems() != null) {
-          resolver.applyItemConstraints(value.getItems(), active(items, groups), attribute.name());
+        if (!items.isEmpty() && value.getItems() != null) {
+          resolver.applyItemConstraints(value.getItems(), items, attribute.name());
           // Keep the native array's access markers and other property annotations.
           return Objects.requireNonNullElse(source, value).items(value.getItems());
         }
