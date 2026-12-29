@@ -12,7 +12,7 @@ import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
 import com.kazforge.jsonapi.spring.webmvc.internal.ProtocolError;
 import com.kazforge.jsonapi.spring.webmvc.internal.QueryBindingFailure;
-import com.kazforge.jsonapi.spring.webmvc.internal.RejectedPatchNullException;
+import com.kazforge.jsonapi.spring.webmvc.internal.RejectedPatchMemberException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
@@ -111,10 +111,10 @@ public final class JsonApiProtocolExceptionResolver implements HandlerExceptionR
       case QueryBindingFailure invalid ->
           new ProtocolFailure(HttpStatus.BAD_REQUEST, JsonApiErrorResponse.of(invalid.errors()));
       case JsonApiDocumentReadException read -> documentFailure(read);
-      case RejectedPatchNullException rejected ->
+      case RejectedPatchMemberException rejected ->
           diagnosticFailure(
               HttpStatus.BAD_REQUEST,
-              MappingDiagnostic.UNSUPPORTED_ATTRIBUTE_VALUE,
+              rejected.diagnostic(),
               ProtocolError.INVALID_REQUEST_DOCUMENT.title(),
               ErrorSource.builder().pointer(rejected.pointer()).build());
       case HttpMessageNotReadableException read -> unreadableFailure(read);

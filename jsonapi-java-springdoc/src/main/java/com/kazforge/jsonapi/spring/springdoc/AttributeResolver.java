@@ -1,5 +1,6 @@
 package com.kazforge.jsonapi.spring.springdoc;
 
+import com.kazforge.jsonapi.jackson3.mapping.ResourceDescription.Use;
 import io.swagger.v3.core.converter.*;
 import io.swagger.v3.core.jackson.ModelResolver;
 import io.swagger.v3.core.util.AnnotationsUtils;
@@ -29,6 +30,7 @@ final class AttributeResolver extends ModelResolver {
   private final @Nullable PropertyDescriptor attribute;
   private final WireSchemas schemas;
   private final Set<String> variants;
+  private final Use use;
 
   // Siblings can use the same DTO with different validation groups.
   private final Map<String, Set<Class<?>>> groupsByName = new HashMap<>();
@@ -40,12 +42,14 @@ final class AttributeResolver extends ModelResolver {
       WireSchemas schemas,
       Set<String> variants,
       @Nullable PropertyDescriptor descriptor,
-      Class<?>[] groups) {
+      Class<?>[] groups,
+      Use use) {
     super(Json31.mapper());
     openapi31(true);
     this.validator = validator;
     this.schemas = schemas;
     this.variants = variants;
+    this.use = use;
     var incoming = new HashSet<Class<?>>();
     for (var group : groups) {
       incoming.addAll(inherited(group));
@@ -128,16 +132,34 @@ final class AttributeResolver extends ModelResolver {
 
   private @Nullable PropertyDescriptor property(JavaType parent, String name) {
     var bean = validator.getConstraintsForClass(parent.getRawClass());
-    return objectMapper()
-        ._serializationContext()
-        .introspectBeanDescription(parent)
-        .findProperties()
-        .stream()
-        .filter(property -> property.getName().equals(name))
+    var properties = properties(parent, use);
+    Optional<BeanPropertyDefinition> match = Optional.empty();
+    if (use != Use.RESOURCE_WRITE) {
+      // Swagger reports serialization wire names; resolve them to the logical property first.
+      match =
+          properties(parent, Use.RESOURCE_WRITE).stream()
+              .filter(property -> property.getName().equals(name))
+              .map(BeanPropertyDefinition::getInternalName)
+              .flatMap(internalName ->
+                  properties.stream()
+                      .filter(property -> property.getInternalName().equals(internalName)))
+              .findFirst();
+    }
+    if (match.isEmpty()) {
+      match = properties.stream().filter(property -> property.getName().equals(name)).findFirst();
+    }
+    return match
         .map(property -> bean.getConstraintsForProperty(property.getInternalName()))
-        .filter(Objects::nonNull)
-        .findFirst()
         .orElse(null);
+  }
+
+  private List<BeanPropertyDefinition> properties(JavaType type, Use model) {
+    var mapper = objectMapper();
+    var context =
+        model == Use.RESOURCE_WRITE
+            ? mapper._serializationContext()
+            : mapper._deserializationContext();
+    return context.introspectBeanDescription(type).findProperties();
   }
 
   @Override

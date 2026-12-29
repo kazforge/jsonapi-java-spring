@@ -362,7 +362,7 @@ final class WireSchemas {
 
   private Resource resource(
       ResourceDescription description, Class<?> model, @Nullable MethodParameter input) {
-    var properties = new Scalars(model, input, validator, this);
+    var properties = new Scalars(model, description.use(), input, validator, this);
     var visible =
         description.relationships().stream()
             .filter(link -> properties.visible(link.name()))

@@ -24,7 +24,7 @@ import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyBinding;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiBodyWriter;
 import com.kazforge.jsonapi.spring.webmvc.internal.JsonApiHandlers;
-import com.kazforge.jsonapi.spring.webmvc.internal.RejectedPatchNullException;
+import com.kazforge.jsonapi.spring.webmvc.internal.RejectedPatchMemberException;
 import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -284,7 +284,7 @@ public final class JsonApiResourceHttpMessageConverter
       return JsonApiBodyBinding.remember(
           request, context, runtime.patches().bindPatchWithSources(document, bindingType));
     } catch (JsonApiMappingException failure) {
-      throw RejectedPatchNullException.translate(failure, document, inputMessage);
+      throw RejectedPatchMemberException.translate(failure, document, inputMessage);
     }
   }
 

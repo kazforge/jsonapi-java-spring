@@ -38,6 +38,7 @@ import org.springframework.validation.annotation.ValidationAnnotationUtils;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.introspect.AnnotatedMember;
+import tools.jackson.databind.introspect.AnnotatedParameter;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
 
 /** Join Core's logical names to Swagger properties and active MVC validation constraints. */
@@ -52,14 +53,22 @@ final class Scalars {
   private final BeanDescriptor bean;
   private final Set<String> notes;
   private final Class<?>[] groups;
+  private final Use use;
   private final ModelConverterContext nativeModels =
       new ModelConverterContextImpl(ModelConverters.getInstance(true).getConverters());
   private final WireSchemas schemas;
   private final SingletonSupplier<Schema<?>> resolved;
 
   Scalars(
-      Class<?> model, @Nullable MethodParameter input, Validator validator, WireSchemas schemas) {
-    properties(model, Use.RESOURCE_WRITE)
+      Class<?> model,
+      Use use,
+      @Nullable MethodParameter input,
+      Validator validator,
+      WireSchemas schemas) {
+    // Join against the property model the operation binds or writes with. An input-only member
+    // has no serialization-side type or member, so its Swagger metadata would otherwise be lost.
+    this.use = use;
+    properties(model, use)
         .forEach(property -> {
           properties.put(property.getInternalName(), property);
           var override = schema(property.getPrimaryMember());
@@ -279,7 +288,7 @@ final class Scalars {
     // including cycles, only while another model needs a distinct name.
     Set<String> conflicts;
     do {
-      var resolver = new AttributeResolver(validator, schemas, variants, descriptor, groups);
+      var resolver = new AttributeResolver(validator, schemas, variants, descriptor, groups, use);
       var context = resolver.context();
       Schema<?> value = context.resolve(type);
       conflicts = schemas.stageAttribute(context, nativeModels);
@@ -341,8 +350,8 @@ final class Scalars {
     return scalar;
   }
 
-  private static boolean hasPresenceMembers(Class<?> type) {
-    return properties(type, Use.RESOURCE_WRITE).stream()
+  private boolean hasPresenceMembers(Class<?> type) {
+    return properties(type, use).stream()
         .anyMatch(property -> property.getRawPrimaryType() == PatchPresence.class);
   }
 
@@ -386,8 +395,17 @@ final class Scalars {
     if (member == null) {
       return false;
     }
+    if (member instanceof AnnotatedParameter parameter) {
+      var parameters = parameter.getOwner().getNativeParameters();
+      return parameters.length > parameter.getIndex()
+          && Nullness.forParameter(parameters[parameter.getIndex()]) == Nullness.NULLABLE;
+    }
     return switch (member.getMember()) {
-      case Method method -> Nullness.forMethodReturnType(method) == Nullness.NULLABLE;
+      // A mutator declares nullness on its value parameter; an accessor on its return type.
+      case Method method ->
+          method.getParameterCount() == 1
+              ? Nullness.forParameter(method.getParameters()[0]) == Nullness.NULLABLE
+              : Nullness.forMethodReturnType(method) == Nullness.NULLABLE;
       case Field field -> Nullness.forField(field) == Nullness.NULLABLE;
       default -> false;
     };
