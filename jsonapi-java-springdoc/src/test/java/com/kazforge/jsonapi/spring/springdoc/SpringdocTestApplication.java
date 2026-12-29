@@ -391,7 +391,7 @@ class SpringdocTestApplication {
       return id;
     }
 
-    public PatchPresence<String> getBody() {
+    public PatchPresence<String> body() {
       return body;
     }
 
@@ -936,8 +936,7 @@ class SpringdocTestApplication {
     @PatchMapping("/input-only/{id}")
     @JsonApiPatchTarget("articles")
     Article editInputOnly(@Valid @RequestBody InputOnlyChanges changes) {
-      var body =
-          changes.getBody() instanceof PatchPresence.Present<String>(var value) ? value : null;
+      var body = changes.body() instanceof PatchPresence.Present<String>(var value) ? value : null;
       return article(changes.getId(), body);
     }
 
