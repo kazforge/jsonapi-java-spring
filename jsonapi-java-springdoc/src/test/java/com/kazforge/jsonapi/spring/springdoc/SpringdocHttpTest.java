@@ -260,6 +260,51 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void nestedPatchPresenceUsesTheSuppliedValueSchema() throws Exception {
+    var path = "/paths/~1deliveries~1{id}/patch/requestBody";
+    var body =
+        """
+        {"data":{"type":"deliveries","id":"1","attributes":{"address":%s}}}
+        """;
+    var changes =
+        Map.of(
+            "{}",
+            "Old",
+            "{\"details\":42}",
+            "Old",
+            "{\"weights\":[10]}",
+            "Old",
+            "{\"street\":null}",
+            "cleared",
+            "{\"street\":\"Baker\"}",
+            "Baker");
+    for (var change : changes.entrySet()) {
+      var request = body.formatted(change.getKey());
+      var response = exchange("PATCH", "/deliveries/1", request, 200);
+      assertEquals(
+          change.getValue(), response.at("/data/attributes/destination/street").asString());
+      checkPayload(path, mapper.readTree(request), true);
+    }
+    for (var change :
+        List.of(
+            "{\"street\":\"Longer\"}",
+            "{\"post-code\":null}",
+            "{\"details\":null}",
+            "{\"weights\":[9]}")) {
+      var request = body.formatted(change);
+      exchange("PATCH", "/deliveries/1", request, 400);
+      checkPayload(path, mapper.readTree(request), false);
+    }
+    checkPayload(
+        path, mapper.readTree(body.formatted("{\"street\":{\"value\":\"Baker\"}}")), false);
+    var address = resolve(spec, payload(path).at("/properties/attributes/properties/address"));
+    assertEquals(10, address.at("/properties/label/maxLength").asInt());
+    var overridden = body.formatted("{\"label\":\"\"}");
+    exchange("PATCH", "/deliveries/1", overridden, 400);
+    checkPayload(path, mapper.readTree(overridden), true);
+  }
+
+  @Test
   void patchUsesTheTightestItemBounds() throws Exception {
     for (var weights : List.of("[10,20]", "[9]", "[21]")) {
       var request =

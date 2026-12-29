@@ -48,7 +48,7 @@ and its role, for example `JsonApi.Article.ResponseDocument`. DTOs with the same
 use their qualified names. Nested attribute objects, such as a delivery address, reuse
 Springdoc’s value schemas under `attributes`; they are not included resources. Requests use
 the active validation groups and distinguish omitted PATCH fields from explicit `null`.
-If a nested PATCH object has its own `PatchPresence` members, supply its schema with `@Schema`.
+A nested `PatchPresence<T>` field is optional and uses the schema of `T` for supplied values.
 
 String `@Size` counts UTF-16 units in Java. The schema counts code points, so it halves
 the minimum (rounding up) and keeps the maximum. These bounds are approximate.
