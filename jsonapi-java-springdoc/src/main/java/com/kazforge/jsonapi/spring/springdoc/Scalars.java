@@ -427,13 +427,13 @@ final class Scalars {
         || member.hasAnnotation(JsonDeserialize.class);
   }
 
-  static Schema<?> nullable(Schema<?> scalar) {
+  static <T> Schema<T> nullable(Schema<T> scalar) {
     if (scalar.get$ref() != null
         || scalar.getEnum() != null
         || scalar.getAllOf() != null
         || scalar.getOneOf() != null
         || scalar.getAnyOf() != null) {
-      var union = new Schema<>();
+      var union = new Schema<T>();
       union.addAnyOfItem(scalar);
       union.addAnyOfItem(WireSchemas.typedSchema("null"));
       return union;
