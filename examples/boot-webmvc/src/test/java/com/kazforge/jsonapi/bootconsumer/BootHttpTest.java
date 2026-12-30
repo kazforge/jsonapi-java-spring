@@ -79,6 +79,7 @@ class BootHttpTest {
 
   @Autowired JsonMapper mapper;
   @Autowired Linkage linkage;
+  @Autowired Commands commands;
 
   @AfterAll
   void closeClient() {
@@ -255,6 +256,42 @@ class BootHttpTest {
     var conflict = exchange("PATCH", "/groups/42/articles/other", PATCH, API, API);
     assertEquals(409, conflict.statusCode(), conflict::body);
     assertEquals("ENDPOINT_IDENTITY_MISMATCH", body(conflict).at("/errors/0/code").asString());
+  }
+
+  @Test
+  void rejectsWildcardsNestedInGenericArraysAndOwnersBeforePatchBinding() throws Exception {
+    String boxesBody = "{\"data\":{\"type\":\"boxes\",\"id\":\"1\",\"attributes\":{}}}";
+    String innerBody = "{\"data\":{\"type\":\"inner-items\",\"id\":\"1\",\"attributes\":{}}}";
+    int calls = commands.genericPatchCalls.get();
+    var expectedError =
+        mapper.readTree(
+            """
+            {"errors":[{"status":"500","code":"RESOURCE_BINDING_FAILED","title":"Internal Server Error"}]}
+            """);
+
+    for (var entry :
+        List.of(
+            Map.entry("/generic-array/command/1", boxesBody),
+            Map.entry("/generic-array/direct/1", boxesBody),
+            Map.entry("/generic-array/owner-command/1", innerBody))) {
+      var response = exchange("PATCH", entry.getKey(), entry.getValue(), API, API);
+      assertEquals(500, response.statusCode(), response::body);
+      assertEquals(API, response.headers().firstValue("Content-Type").orElseThrow());
+      assertEquals(expectedError, body(response));
+    }
+    assertEquals(calls, commands.genericPatchCalls.get());
+  }
+
+  @Test
+  void acceptsConcreteGenericArraysOnBothPatchPaths() throws Exception {
+    String body = "{\"data\":{\"type\":\"boxes\",\"id\":\"1\",\"attributes\":{}}}";
+    int calls = commands.genericPatchCalls.get();
+
+    var command = exchange("PATCH", "/generic-array/command-concrete/1", body, API, API);
+    assertEquals(204, command.statusCode(), command::body);
+    var direct = exchange("PATCH", "/generic-array/direct-concrete/1", body, API, API);
+    assertEquals(204, direct.statusCode(), direct::body);
+    assertEquals(calls + 2, commands.genericPatchCalls.get());
   }
 
   @Test
@@ -445,6 +482,8 @@ class BootHttpTest {
   @RestController
   @JsonApiEndpoint
   static class Commands {
+    private final AtomicInteger genericPatchCalls = new AtomicInteger();
+
     @PostMapping("/uuid/articles")
     @JsonApiEndpoint(allowClientGeneratedIds = false)
     ResponseEntity<Void> create(@RequestBody UuidArticle article) {
@@ -465,6 +504,62 @@ class BootHttpTest {
     ResponseEntity<Void> uuidPatch(@PathVariable("id") UUID id, @RequestBody UuidArticle changes) {
       assertEquals(id, changes.id());
       return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/generic-array/command/{id}")
+    @JsonApiPatchTarget("boxes")
+    ResponseEntity<Void> commandWildcardArray(
+        @RequestBody PatchCommand<NullableBox<List<? extends String>[]>> command) {
+      assertNotNull(command);
+      genericPatchCalls.incrementAndGet();
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/generic-array/direct/{id}")
+    @JsonApiPatchTarget("boxes")
+    ResponseEntity<Void> directWildcardArray(
+        @RequestBody NullableBox<List<? extends String>[]> changes) {
+      assertNotNull(changes);
+      genericPatchCalls.incrementAndGet();
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/generic-array/command-concrete/{id}")
+    @JsonApiPatchTarget("boxes")
+    ResponseEntity<Void> commandConcreteArray(
+        @RequestBody PatchCommand<NullableBox<List<String>[]>> command) {
+      assertNotNull(command);
+      genericPatchCalls.incrementAndGet();
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/generic-array/direct-concrete/{id}")
+    @JsonApiPatchTarget("boxes")
+    ResponseEntity<Void> directConcreteArray(@RequestBody NullableBox<List<String>[]> changes) {
+      assertNotNull(changes);
+      genericPatchCalls.incrementAndGet();
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/generic-array/owner-command/{id}")
+    @JsonApiPatchTarget("inner-items")
+    ResponseEntity<Void> commandWildcardOwner(
+        @RequestBody PatchCommand<Outer<? extends CharSequence>.Inner> command) {
+      assertNotNull(command);
+      genericPatchCalls.incrementAndGet();
+      return ResponseEntity.noContent().build();
+    }
+  }
+
+  public static class Outer<T> {
+    @JsonApiResource(type = "inner-items")
+    public class Inner {
+      @SuppressWarnings("unused")
+      public T ownerValue;
+
+      @JsonApiId public String id;
+
+      @JsonApiAttribute public String name;
     }
   }
 

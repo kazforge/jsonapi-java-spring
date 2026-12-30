@@ -251,7 +251,7 @@ public final class JsonApiResourceHttpMessageConverter
     Type targetType = resolveTargetType(type, contextClass);
     if (targetType == null
         || hasUnresolvedType(targetType)
-        || hasWildcard(targetType)
+        || hasWildcardDeep(targetType)
         || isBulkType(targetType)
         || !supportsRequestTarget(targetType, null)) {
       throw new IllegalStateException("Unsupported or unresolved PATCH request type");
@@ -288,27 +288,14 @@ public final class JsonApiResourceHttpMessageConverter
     }
   }
 
-  private static boolean hasWildcard(Type type) {
-    if (type instanceof WildcardType) {
-      return true;
-    }
-    if (type instanceof ParameterizedType parameterized) {
-      for (Type argument : parameterized.getActualTypeArguments()) {
-        if (hasWildcard(argument)) {
-          return true;
-        }
-      }
-    }
-    return false;
-  }
-
   private static boolean hasWildcardDeep(Type type) {
     return switch (type) {
       case WildcardType ignored -> true;
       case GenericArrayType array -> hasWildcardDeep(array.getGenericComponentType());
       case ParameterizedType parameterized ->
-          Arrays.stream(parameterized.getActualTypeArguments())
-              .anyMatch(JsonApiResourceHttpMessageConverter::hasWildcardDeep);
+          (parameterized.getOwnerType() != null && hasWildcardDeep(parameterized.getOwnerType()))
+              || Arrays.stream(parameterized.getActualTypeArguments())
+                  .anyMatch(JsonApiResourceHttpMessageConverter::hasWildcardDeep);
       default -> false;
     };
   }
