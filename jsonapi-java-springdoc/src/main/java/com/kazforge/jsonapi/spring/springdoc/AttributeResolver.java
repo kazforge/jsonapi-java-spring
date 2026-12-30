@@ -21,7 +21,6 @@ import jakarta.validation.metadata.GroupConversionDescriptor;
 import jakarta.validation.metadata.PropertyDescriptor;
 import java.lang.annotation.Annotation;
 import java.util.*;
-import java.util.stream.Stream;
 import org.jspecify.annotations.Nullable;
 import tools.jackson.databind.JavaType;
 import tools.jackson.databind.introspect.BeanPropertyDefinition;
@@ -276,18 +275,33 @@ final class AttributeResolver extends ModelResolver {
     if (property == null || groups.isEmpty()) {
       return Set.of();
     }
-    int valueIndex = Map.class.isAssignableFrom(property.getElementClass()) ? 1 : 0;
-    var cascade =
-        Stream.<CascadableDescriptor>concat(
-                Stream.of(property),
-                property.getConstrainedContainerElementTypes().stream()
-                    .filter(element -> Objects.equals(element.getTypeArgumentIndex(), valueIndex)))
-            .filter(CascadableDescriptor::isCascaded)
-            .findFirst();
-    if (cascade.isEmpty()) {
-      return Set.of();
+    // Follow the value path even when only the innermost element has @Valid.
+    CascadableDescriptor value = property;
+    var elements = property.getConstrainedContainerElementTypes();
+    while (!elements.isEmpty()) {
+      var element =
+          elements.stream().filter(AttributeResolver::isValueElement).findFirst().orElse(null);
+      if (element == null) {
+        return Set.of();
+      }
+      value = element;
+      elements = element.getConstrainedContainerElementTypes();
+      if (!elements.isEmpty() && element.isCascaded()) {
+        groups = convertedGroups(element, groups);
+      }
     }
-    var conversions = cascade.get().getGroupConversions();
+    return value.isCascaded() ? convertedGroups(value, groups) : Set.of();
+  }
+
+  private static boolean isValueElement(ContainerElementTypeDescriptor element) {
+    // Intermediate descriptors for scalar constraints can omit the container class.
+    var container = element.getContainerClass();
+    int valueIndex = container != null && Map.class.isAssignableFrom(container) ? 1 : 0;
+    return Objects.equals(element.getTypeArgumentIndex(), valueIndex);
+  }
+
+  private static Set<Class<?>> convertedGroups(CascadableDescriptor cascade, Set<Class<?>> groups) {
+    var conversions = cascade.getGroupConversions();
     if (conversions.isEmpty()) {
       return groups;
     }
