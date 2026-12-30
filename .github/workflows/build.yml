@@ -2,6 +2,7 @@ name: Java CI
 
 on:
   pull_request:
+    branches: [main]
   workflow_call:
     secrets:
       SONAR_TOKEN:
@@ -27,7 +28,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      # setup-gradle validates all wrapper JAR checksums by default (validate-wrappers: true).
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       - name: Build and verify
         if: matrix.spring-test-version == 'minimum'
