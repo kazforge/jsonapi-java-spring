@@ -109,21 +109,8 @@ class JsonApiPatchTargetTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"concreteArrayBox", "commandConcreteArray", "concreteOwner"})
-  void concreteGenericArrayAndOwnerDeclarationsPassWildcardPreflight(String field)
-      throws Exception {
-    var converter = new JsonApiResourceHttpMessageConverter(unusedRuntime);
-    var type = Targets.class.getDeclaredField(field).getGenericType();
-    var input = new MockHttpInputMessage(new byte[] {1});
-    var failure =
-        assertThrows(HttpMessageConversionException.class, () -> converter.read(type, null, input));
-    assertEquals(
-        "PATCH endpoint identity is required",
-        Objects.requireNonNull(failure.getCause()).getMessage());
-  }
-
-  @ParameterizedTest
-  @ValueSource(strings = {"dto", "command"})
+  @ValueSource(
+      strings = {"dto", "command", "concreteArrayBox", "commandConcreteArray", "concreteOwner"})
   void defaultConstructorRequiresIdentityForBothPatchPaths(String field) throws Exception {
     var converter = new JsonApiResourceHttpMessageConverter(unusedRuntime);
     var type = Targets.class.getDeclaredField(field).getGenericType();
