@@ -230,6 +230,49 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void cascadesIntoContactLists() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"recipients":[%s],"batches":[[%s]]}}}
+        """;
+    var valid = "{\"phone\":\"123\",\"email\":\"a\"}";
+    checkContactRequest(body.formatted(valid, valid), 200, 200);
+    checkContactRequest(body.formatted("{}", valid), 400, 400);
+    checkContactRequest(body.formatted(valid, "{}"), 400, 400);
+    checkContactRequest(body.formatted(valid, "{\"email\":\"a\"}"), 400, 200);
+  }
+
+  @Test
+  void contactArraysCascadeAndConvertGroups() throws Exception {
+    checkBookContacts("phone", "email", 200);
+    checkBookContacts("email", "email", 400);
+    checkBookContacts("phone", "phone", 400);
+  }
+
+  private void checkBookContacts(String authorField, String editorField, int status)
+      throws Exception {
+    var body =
+        """
+        {"data":{"type":"books","id":"1","attributes":{"display-title":"News",
+          "authors":[{"%s":"123"}],"editors":[{"%s":"a"}]}}}
+        """
+            .formatted(authorField, editorField);
+    exchange("POST", "/books", body, status);
+    checkPayload("/paths/~1books/post/requestBody", mapper.readTree(body), status == 200);
+  }
+
+  @Test
+  void convertsGroupsForMapValuesInContactLists() throws Exception {
+    var body =
+        """
+        {"data":{"type":"contacts","id":"1","attributes":{"contacts":{
+          "scheduled":[{"2025-01-01":{"%s":"a"}}],"uncheckedBatches":[[{}]]}}}}
+        """;
+    checkContactRequest(body.formatted("phone"), 400, 400);
+    checkContactRequest(body.formatted("email"), 200, 200);
+  }
+
+  @Test
   void nestedListsUseTheEndpointGroupForRowsAndCells() throws Exception {
     var body =
         """

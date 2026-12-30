@@ -121,6 +121,12 @@ class SpringdocTestApplication {
 
   public record ContactList(
       List<@Size(min = 1) List<@Min(value = 1, groups = Create.class) Integer>> matrix,
+      List<
+              @Valid @ConvertGroup(from = Create.class, to = Update.class) Map<
+                  @Valid LocalDate,
+                  @Valid @ConvertGroup(from = Update.class, to = Default.class) Contact>>
+          scheduled,
+      List<@Valid List<Contact>> uncheckedBatches,
       Contact unchecked,
       @Valid Contact checked,
       @Valid @ConvertGroup(from = Create.class, to = Default.class) Contact converted) {}
@@ -131,6 +137,8 @@ class SpringdocTestApplication {
       @JsonApiAttribute @ArraySchema(schema = @Schema(description = "Contact score"))
           List<@Min(1) @Max(value = 10, groups = Create.class) Integer> scores,
       @JsonApiAttribute List<@Size(min = 2, max = 2, groups = Create.class) String> labels,
+      @JsonApiAttribute List<@Valid Contact> recipients,
+      @JsonApiAttribute List<List<@Valid Contact>> batches,
       @JsonApiAttribute @Valid ContactList contacts,
       @JsonApiAttribute @Valid Contact contact,
       @JsonApiAttribute @Valid @ConvertGroup(from = Create.class, to = Default.class)
@@ -293,6 +301,13 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "books")
   public static class Book {
+    @JsonApiAttribute @Valid public Contact @Nullable [] authors;
+
+    @JsonApiAttribute
+    @Valid
+    @ConvertGroup(from = Create.class, to = Default.class)
+    public Contact @Nullable [] editors;
+
     private @Nullable String id;
     private @Nullable String title;
 
