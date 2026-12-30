@@ -199,12 +199,13 @@ final class AttributeResolver extends ModelResolver {
   }
 
   private @Nullable BeanPropertyDefinition property(JavaType parent, String name) {
-    var properties = properties(parent, use);
+    var mapper = objectMapper();
+    var properties = Scalars.properties(parent, mapper, use);
     Optional<BeanPropertyDefinition> match = Optional.empty();
     if (use != Use.RESOURCE_WRITE) {
       // Swagger reports serialization wire names; resolve them to the logical property first.
       match =
-          properties(parent, Use.RESOURCE_WRITE).stream()
+          Scalars.properties(parent, mapper, Use.RESOURCE_WRITE).stream()
               .filter(property -> property.getName().equals(name))
               .map(BeanPropertyDefinition::getInternalName)
               .flatMap(internalName ->
@@ -216,15 +217,6 @@ final class AttributeResolver extends ModelResolver {
       match = properties.stream().filter(property -> property.getName().equals(name)).findFirst();
     }
     return match.orElse(null);
-  }
-
-  private List<BeanPropertyDefinition> properties(JavaType type, Use model) {
-    var mapper = objectMapper();
-    var context =
-        model == Use.RESOURCE_WRITE
-            ? mapper._serializationContext()
-            : mapper._deserializationContext();
-    return context.introspectBeanDescription(type).findProperties();
   }
 
   @Override

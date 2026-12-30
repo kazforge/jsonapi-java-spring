@@ -34,6 +34,8 @@ import org.springframework.core.Nullness;
 import org.springframework.core.annotation.MergedAnnotation;
 import org.springframework.util.function.SingletonSupplier;
 import org.springframework.validation.annotation.ValidationAnnotationUtils;
+import tools.jackson.databind.JavaType;
+import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.annotation.JsonDeserialize;
 import tools.jackson.databind.annotation.JsonSerialize;
 import tools.jackson.databind.introspect.AnnotatedMember;
@@ -67,7 +69,8 @@ final class Scalars {
     // Join against the property model the operation binds or writes with. An input-only member
     // has no serialization-side type or member, so its Swagger metadata would otherwise be lost.
     this.use = use;
-    properties(model, use)
+    var mapper = Json31.mapper();
+    properties(mapper.constructType(model), mapper, use)
         .forEach(property -> {
           properties.put(property.getInternalName(), property);
           var override = schema(property.getPrimaryMember());
@@ -83,13 +86,12 @@ final class Scalars {
     resolved = SingletonSupplier.of(() -> nativeModels.resolve(new AnnotatedType(model)));
   }
 
-  private static List<BeanPropertyDefinition> properties(Class<?> model, Use use) {
-    var mapper = Json31.mapper();
+  static List<BeanPropertyDefinition> properties(JavaType type, ObjectMapper mapper, Use use) {
     var context =
         use == Use.RESOURCE_WRITE
             ? mapper._serializationContext()
             : mapper._deserializationContext();
-    return context.introspectBeanDescription(mapper.constructType(model)).findProperties();
+    return context.introspectBeanDescription(type).findProperties();
   }
 
   static Schema<Object> identifier(Class<?> model, ResourceDescription description) {
@@ -99,7 +101,8 @@ final class Scalars {
     if (identifier == null) {
       return id;
     }
-    for (var property : properties(model, description.use())) {
+    var mapper = Json31.mapper();
+    for (var property : properties(mapper.constructType(model), mapper, description.use())) {
       if (identifier.logicalName().equals(property.getInternalName())) {
         var override = schema(property.getPrimaryMember());
         if (override != null && (!override.type().isBlank() || override.types().length > 0)) {
