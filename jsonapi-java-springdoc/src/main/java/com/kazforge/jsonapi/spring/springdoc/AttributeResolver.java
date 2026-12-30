@@ -296,6 +296,9 @@ final class AttributeResolver extends ModelResolver {
   private static boolean isValueElement(ContainerElementTypeDescriptor element) {
     // Intermediate descriptors for scalar constraints can omit the container class.
     var container = element.getContainerClass();
+    if (container != null && container.isArray()) {
+      return element.getTypeArgumentIndex() == null;
+    }
     int valueIndex = container != null && Map.class.isAssignableFrom(container) ? 1 : 0;
     return Objects.equals(element.getTypeArgumentIndex(), valueIndex);
   }

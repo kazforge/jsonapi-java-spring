@@ -301,6 +301,13 @@ class SpringdocTestApplication {
 
   @JsonApiResource(type = "books")
   public static class Book {
+    @JsonApiAttribute @Valid public Contact @Nullable [] authors;
+
+    @JsonApiAttribute
+    @Valid
+    @ConvertGroup(from = Create.class, to = Default.class)
+    public Contact @Nullable [] editors;
+
     private @Nullable String id;
     private @Nullable String title;
 

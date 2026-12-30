@@ -243,6 +243,25 @@ class SpringdocHttpTest {
   }
 
   @Test
+  void contactArraysCascadeAndConvertGroups() throws Exception {
+    checkBookContacts("phone", "email", 200);
+    checkBookContacts("email", "email", 400);
+    checkBookContacts("phone", "phone", 400);
+  }
+
+  private void checkBookContacts(String authorField, String editorField, int status)
+      throws Exception {
+    var body =
+        """
+        {"data":{"type":"books","id":"1","attributes":{"display-title":"News",
+          "authors":[{"%s":"123"}],"editors":[{"%s":"a"}]}}}
+        """
+            .formatted(authorField, editorField);
+    exchange("POST", "/books", body, status);
+    checkPayload("/paths/~1books/post/requestBody", mapper.readTree(body), status == 200);
+  }
+
+  @Test
   void convertsGroupsForMapValuesInContactLists() throws Exception {
     var body =
         """
