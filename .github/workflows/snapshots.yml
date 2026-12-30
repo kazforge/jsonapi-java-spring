@@ -36,7 +36,7 @@ jobs:
           base: ${{ github.event.before }}
           filters: |
             snapshot:
-              - '**/src/**'
+              - '**/src/main/**'
               - '**/*.gradle*'
               - 'gradle.properties'
               - 'gradle/**'
@@ -44,7 +44,6 @@ jobs:
               - 'gradlew.bat'
               - 'build-logic/**'
               - 'config/**'
-              - '.github/workflows/snapshots.yml'
       - if: inputs.next_version || steps.changes.outputs.snapshot == 'true'
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
