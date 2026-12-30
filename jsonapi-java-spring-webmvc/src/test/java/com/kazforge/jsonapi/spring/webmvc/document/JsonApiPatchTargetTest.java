@@ -81,7 +81,19 @@ class JsonApiPatchTargetTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"raw", "wildcard", "unresolved", "list", "array", "commandList"})
+  @ValueSource(
+      strings = {
+        "raw",
+        "wildcard",
+        "unresolved",
+        "list",
+        "array",
+        "commandList",
+        "wildcardArrayBox",
+        "commandWildcardArray",
+        "wildcardOwner",
+        "commandWildcardOwner"
+      })
   void invalidDeclarationsFailBeforeIdentityResolution(String field) throws Exception {
     var converter =
         new JsonApiResourceHttpMessageConverter(
@@ -94,6 +106,20 @@ class JsonApiPatchTargetTest {
     var failure =
         assertThrows(HttpMessageConversionException.class, () -> converter.read(type, null, input));
     assertInstanceOf(IllegalStateException.class, failure.getCause());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"concreteArrayBox", "commandConcreteArray", "concreteOwner"})
+  void concreteGenericArrayAndOwnerDeclarationsPassWildcardPreflight(String field)
+      throws Exception {
+    var converter = new JsonApiResourceHttpMessageConverter(unusedRuntime);
+    var type = Targets.class.getDeclaredField(field).getGenericType();
+    var input = new MockHttpInputMessage(new byte[] {1});
+    var failure =
+        assertThrows(HttpMessageConversionException.class, () -> converter.read(type, null, input));
+    assertEquals(
+        "PATCH endpoint identity is required",
+        Objects.requireNonNull(failure.getCause()).getMessage());
   }
 
   @ParameterizedTest
@@ -155,6 +181,22 @@ class JsonApiPatchTargetTest {
     @Nullable PatchCommand<List<String>> commandList;
     @Nullable Dto dto;
     @Nullable PatchCommand<Dto> command;
+    @Nullable Box<List<? extends String>[]> wildcardArrayBox;
+    @Nullable PatchCommand<Box<List<? extends String>[]>> commandWildcardArray;
+    @Nullable Box<List<String>[]> concreteArrayBox;
+    @Nullable PatchCommand<Box<List<String>[]>> commandConcreteArray;
+    Owner<? extends CharSequence>.@Nullable Inner wildcardOwner;
+    @Nullable PatchCommand<Owner<? extends CharSequence>.Inner> commandWildcardOwner;
+    Owner<String>.@Nullable Inner concreteOwner;
+  }
+
+  record Box<T>(T value) {}
+
+  static class Owner<T> {
+    class Inner {
+      @SuppressWarnings("unused")
+      @Nullable T value;
+    }
   }
 
   record Dto(String title) {}
