@@ -51,12 +51,44 @@ jobs:
           manifest-file: .release-please-manifest.json
           token: ${{ steps.app.outputs.token }}
 
+  snapshot-changes:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      snapshot: ${{ steps.changes.outputs.snapshot }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Detect publishable changes
+        id: changes
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          base: ${{ github.event.before }}
+          filters: |
+            snapshot:
+              - 'jsonapi-java-*/src/main/**'
+              - 'jsonapi-java-*/build.gradle*'
+              - 'build.gradle*'
+              - 'settings.gradle*'
+              - 'gradle.properties'
+              - 'gradle/**'
+              - 'gradlew'
+              - 'gradlew.bat'
+              - 'build-logic/**'
+              - 'config/**'
+
   snapshot:
-    needs: [java-ci, release-please]
+    needs: [java-ci, release-please, snapshot-changes]
     if: >-
       github.event_name == 'push' &&
+      needs.snapshot-changes.outputs.snapshot == 'true' &&
       needs.release-please.outputs.release_created != 'true'
-    uses: ./.github/workflows/snapshots.yml
+    uses: kazforge/github-workflows/.github/workflows/publish-snapshots.yml@17f0e4c690efbf2cbaec6faff7167f85f3ffa875 # v0.2.0
     permissions:
       contents: read
       pull-requests: read
