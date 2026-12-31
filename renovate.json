@@ -6,6 +6,12 @@
     ":semanticCommits",
     ":semanticCommitTypeAll(chore)"
   ],
+  "npm": {
+    "lockFileMaintenance": {
+      "enabled": true,
+      "schedule": ["* * * * 1"]
+    }
+  },
   "packageRules": [
     {
       "matchManagers": ["github-actions"],
