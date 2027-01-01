@@ -47,3 +47,4 @@ Update docs when the reader's task or contract changes.
 - Use released Core artifacts. Preserve the [supported compatibility floors](docs/architecture.md#compatibility)
   and keep forward-compatibility targets from becoming consumer requirements. See the
   [version catalog](gradle/libs.versions.toml).
+- Get maintainer authorization before merging or releasing.
