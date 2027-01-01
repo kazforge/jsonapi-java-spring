@@ -333,27 +333,26 @@ class JsonApiResourceBindingTest {
 
   @ParameterizedTest
   @CsvSource({
-    "/generic, /attributes/title, 400",
-    "/generic, /attributes/missing, 500",
-    "/generic, /attributes/title/child, 500",
-    "/generic, /id, 500",
-    "/generic, , 500",
-    "/command, /attributes/title, 500"
+    "/generic, NON_DESERIALIZABLE_PROPERTY, /attributes/title, 400",
+    "/generic, NON_DESERIALIZABLE_PROPERTY, /relationships/author/data, 400",
+    "/generic, NON_DESERIALIZABLE_PROPERTY, /meta, 400",
+    "/generic, NON_DESERIALIZABLE_PROPERTY, , 500",
+    "/generic, NON_DESERIALIZABLE_PATCH_DECLARATION, /attributes/title, 500",
+    "/generic, NON_DESERIALIZABLE_PATCH_DECLARATION, /id, 500",
+    "/command, NON_DESERIALIZABLE_PROPERTY, /attributes/title, 500"
   })
-  void onlySuppliedNonDeserializablePatchMembersAreClientErrors(
-      String route, @Nullable String path, int expectedStatus) throws Exception {
+  void onlyTypedPatchRejectionsUseTheCoreMemberLocation(
+      String route, MappingDiagnostic diagnostic, @Nullable String path, int expectedStatus)
+      throws Exception {
     runtime.patchFailure =
         new JsonApiMappingException(
-            MappingDiagnostic.NON_DESERIALIZABLE_PROPERTY,
-            Dto.class,
-            path == null ? null : MappingLocation.parse(path),
-            "private");
+            diagnostic, Dto.class, path == null ? null : MappingLocation.parse(path), "private");
     mvc.perform(patch(route).contentType(JSON_API).content("patch-body"))
         .andExpect(status().is(expectedStatus));
     var error = Objects.requireNonNull(runtime.error.errors()).getFirst();
     if (expectedStatus == 400) {
       assertEquals("NON_DESERIALIZABLE_PROPERTY", error.code());
-      assertEquals("/data/attributes/title", Objects.requireNonNull(error.source()).pointer());
+      assertEquals("/data" + path, Objects.requireNonNull(error.source()).pointer());
     } else {
       assertEquals("RESOURCE_BINDING_FAILED", error.code());
       assertNull(error.source());

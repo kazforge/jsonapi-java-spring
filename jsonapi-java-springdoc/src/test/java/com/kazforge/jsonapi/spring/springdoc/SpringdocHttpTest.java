@@ -22,6 +22,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springdoc.webmvc.api.OpenApiWebMvcResource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.SpringBootVersion;
@@ -1476,8 +1478,6 @@ class SpringdocHttpTest {
   void inputOnlyPatchMembersKeepTheirDeserializationMetadata() throws Exception {
     var path = "/paths/~1input-only~1{id}/patch/requestBody";
     var attributes = payload(path).at("/properties/attributes/properties");
-    // A read-only member never enters a PATCH request schema.
-    assertFalse(attributes.has("computed"));
     assertEquals("Editorial note", attributes.at("/note/description").asString());
     assertEquals("Draft", attributes.at("/note/example").asString());
     assertEquals("Short title", attributes.at("/headline/description").asString());
@@ -1512,13 +1512,59 @@ class SpringdocHttpTest {
       checkPayload(path, mapper.readTree(request), false);
       checkPayload("/paths/~1input-only~1{id}/patch/responses/400", error, true);
     }
+  }
 
-    // Supplying the read-only member fails on the wire and in the generated schema.
-    var readOnly = prefix + "{\"computed\":\"Ada\"}}}";
-    var rejected = exchange("PATCH", "/input-only/42", readOnly, 400);
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          /data/attributes/computed | "attributes":{"computed":"Ada"}
+          /data/attributes/computed | "attributes":{"computed":null}
+          /data/attributes/revision | "attributes":{"revision":"1"}
+          /data/attributes/revision | "attributes":{"revision":null}
+          /data/relationships/author/data | "relationships":{"author":{"data":null}}
+          /data/relationships/author/data | "relationships":{"author":{"data":{"type":"people","id":"11111111-1111-4111-8111-111111111111"}}}
+          """)
+  void schemaAndHttpRejectSuppliedReadOnlyPatchMembers(String pointer, String member)
+      throws Exception {
+    var request = "{\"data\":{\"type\":\"articles\",\"id\":\"42\"," + member + "}}";
+    checkPayload("/paths/~1input-only~1{id}/patch/requestBody", mapper.readTree(request), false);
+    var rejected = exchange("PATCH", "/input-only/42", request, 400);
     assertEquals("NON_DESERIALIZABLE_PROPERTY", rejected.at("/errors/0/code").asString());
-    assertEquals("/data/attributes/computed", rejected.at("/errors/0/source/pointer").asString());
-    checkPayload(path, mapper.readTree(readOnly), false);
+    assertEquals(pointer, rejected.at("/errors/0/source/pointer").asString());
+  }
+
+  @Test
+  void typedPatchSchemaAllowsOmissionAndWritableLinkage() throws Exception {
+    var path = "/paths/~1input-only~1{id}/patch/requestBody";
+    var resource = payload(path);
+    var attributes = resource.at("/properties/attributes/properties");
+    assertFalse(attributes.has("computed"));
+    assertFalse(attributes.has("revision"));
+    assertEquals(
+        Set.of("editor"), resource.at("/properties/relationships/properties").propertyNames());
+
+    for (var request :
+        List.of(
+            "{\"data\":{\"type\":\"articles\",\"id\":\"42\"}}",
+            """
+            {"data":{"type":"articles","id":"42","relationships":{"editor":{"data":null}}}}
+            """,
+            """
+            {"data":{"type":"articles","id":"42","relationships":{"editor":{
+              "data":{"type":"people","id":"11111111-1111-4111-8111-111111111111"}}}}}
+            """)) {
+      checkPayload(path, mapper.readTree(request), true);
+      exchange("PATCH", "/input-only/42", request, 200);
+    }
+  }
+
+  @Test
+  void explicitPatchRequestSchemaTakesPrecedence() {
+    var request = jsonApi(spec.at("/paths/~1explicit~1{id}/patch/requestBody"));
+    assertEquals("Application PATCH document", request.at("/schema/description").asString());
+    assertFalse(request.path("schema").has("$ref"));
   }
 
   @Test

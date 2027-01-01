@@ -386,6 +386,21 @@ class SpringdocTestApplication {
     @JsonApiAttribute
     private @Nullable String computed;
 
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonApiAttribute
+    public PatchPresence<String> getRevision() {
+      return PatchPresence.omitted();
+    }
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    @JsonApiRelationship
+    public PatchPresence<ResourceReference.ById<Person, UUID>> getAuthor() {
+      return PatchPresence.omitted();
+    }
+
+    @JsonApiRelationship
+    public PatchPresence<ResourceReference.ById<Person, UUID>> editor = PatchPresence.omitted();
+
     @JsonCreator
     public InputOnlyChanges(
         @JsonProperty("id") String id,
@@ -972,6 +987,17 @@ class SpringdocTestApplication {
     Article editInputOnly(@Valid @RequestBody InputOnlyChanges changes) {
       var body = changes.body() instanceof PatchPresence.Present<String>(var value) ? value : null;
       return article(changes.getId(), body);
+    }
+
+    @PatchMapping("/explicit/{id}")
+    @JsonApiPatchTarget("articles")
+    @io.swagger.v3.oas.annotations.parameters.RequestBody(
+        content =
+            @Content(
+                mediaType = JsonApi.MEDIA_TYPE,
+                schema = @Schema(type = "object", description = "Application PATCH document")))
+    Article explicitPatch(@RequestBody InputOnlyChanges changes) {
+      return editInputOnly(changes);
     }
 
     @GetMapping("/drafts/{id}")
