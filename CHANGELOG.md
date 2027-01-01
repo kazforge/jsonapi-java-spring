@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.2.0](https://github.com/kazforge/jsonapi-java-spring/compare/v1.1.0...v1.2.0) (2027-01-01)
+
+### Features
+
+* **Springdoc integration:** Add the optional `jsonapi-java-springdoc` module for Spring Boot MVC. Generate OpenAPI 3.1 schemas and JSON:API media types for opted-in endpoints, including resource and collection responses, create and typed PATCH requests, and relationship linkage. Reuse named schema components and leave ordinary MVC endpoints unchanged. ([27043a4](https://github.com/kazforge/jsonapi-java-spring/commit/27043a474ef5080980d99f74b7f31c298555cb07), [a918a2e](https://github.com/kazforge/jsonapi-java-spring/commit/a918a2ef7ae2bca48c8bd64e25c24c96b9d49666))
+* **Parameters and responses:** Describe supported JSON:API query and implicit path parameters, resource ID metadata and links, and include an example for each generated protocol error. Retain response query documentation when request mapping is unavailable. ([59cd40e](https://github.com/kazforge/jsonapi-java-spring/commit/59cd40e47f6d73fce6d20f8ae28602017a629981), [4514d71](https://github.com/kazforge/jsonapi-java-spring/commit/4514d71d87d41fd0dd41a395870bae41ff245af3), [2ccdfc7](https://github.com/kazforge/jsonapi-java-spring/commit/2ccdfc7dbf9900c608e60f0d21fa00e290ff8e0c), [c2ce1dc](https://github.com/kazforge/jsonapi-java-spring/commit/c2ce1dce168d5723040a4030149703c3bc75e566), [37b9c88](https://github.com/kazforge/jsonapi-java-spring/commit/37b9c88b0f87a928800b65cc4f596b51c923047a), [b603c2d](https://github.com/kazforge/jsonapi-java-spring/commit/b603c2ddf6a350ace19aac003b9e09246aab73f4))
+* **PATCH and validation schemas:** Describe nested presence fields and preserve supported Jakarta Validation constraints on collection items and nested values. ([4c809ee](https://github.com/kazforge/jsonapi-java-spring/commit/4c809eed26ce7b60ba62e015e2c779db3702c38d), [5b36a31](https://github.com/kazforge/jsonapi-java-spring/commit/5b36a3145f9f0c325770bc69f694991bf20e65cb), [686ae35](https://github.com/kazforge/jsonapi-java-spring/commit/686ae350e20516127cef3d5dc10bbcb49326932d), [bf8732b](https://github.com/kazforge/jsonapi-java-spring/commit/bf8732bacc6405fed39ec3b9d884257ffbc6d738))
+* **WebMVC:** Support relationship links in document responses. ([108ce6a](https://github.com/kazforge/jsonapi-java-spring/commit/108ce6a4434b70c171240194549cd4c2abcdd884))
+
+### Bug Fixes
+
+* Support deserialization-only PATCH attributes and reject supplied read-only attributes, relationship linkage and metadata with HTTP 400 and precise source pointers. Invalid DTO declarations remain server errors. ([dc4cd49](https://github.com/kazforge/jsonapi-java-spring/commit/dc4cd497217e6439f739b33c10db4fb3adf73c45), [934cdab](https://github.com/kazforge/jsonapi-java-spring/commit/934cdab829de795adf03d8c86c83b4a8308ea82f))
+* Reject wildcard PATCH types nested in generic arrays. ([686da3b](https://github.com/kazforge/jsonapi-java-spring/commit/686da3b35b3da2088de5076fd0dead2f9ef190b2))
+* Return a client error for over-depth document reads and treat input stream failures as server errors rather than malformed JSON. ([bdbfd0d](https://github.com/kazforge/jsonapi-java-spring/commit/bdbfd0d6d39a63f2009b2b1cf1af2869cf6ee5be), [f898047](https://github.com/kazforge/jsonapi-java-spring/commit/f8980471a4abeea66031e27ecc7c247f95179670))
+
+### Compatibility
+
+* Adopt Core 1.3.1.
+* Default the starter to Spring Boot 4.1.4 for patched Tomcat while retaining the supported minimum of Boot 4.1.2. ([7d27997](https://github.com/kazforge/jsonapi-java-spring/commit/7d27997abec73648e8bd41a076df7b21768610cc))
+
 ## [1.1.0](https://github.com/kazforge/jsonapi-java-spring/compare/v1.0.0...v1.1.0) (2026-12-12)
 
 
