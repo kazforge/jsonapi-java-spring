@@ -29,4 +29,14 @@ Use `fix` for Renovate vulnerability-alert updates so they trigger a patch relea
 
 ## Dependency verification
 
-Keep checksum verification enabled. Include any required changes to [verification metadata](gradle/verification-metadata.xml) when updating dependencies. Test against released Core artifacts from Maven Central, not `mavenLocal()` or a local Core checkout.
+For dependency or wrapper updates, run the same refresh as Renovate:
+
+```bash
+sh gradle/refresh-verification-metadata.sh
+```
+
+The refresh updates [`gradle/verification-metadata.xml`](gradle/verification-metadata.xml)
+in place for the default, minimum, and current Spring graphs, including IDE sources and Javadoc.
+It pins the Gradle source ZIP using Gradle's published checksum. Review new checksums
+against publisher evidence when available and investigate any alternate checksum.
+Test against released Core artifacts from Maven Central, not `mavenLocal()` or a local Core checkout.
