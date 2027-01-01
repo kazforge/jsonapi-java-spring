@@ -2,8 +2,13 @@ package com.kazforge.jsonapi.bootconsumer;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.kazforge.jsonapi.annotation.JsonApiAttribute;
 import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiMeta;
+import com.kazforge.jsonapi.annotation.JsonApiRelationship;
+import com.kazforge.jsonapi.annotation.JsonApiRelationshipMeta;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
 import com.kazforge.jsonapi.core.model.JsonApiObject;
 import com.kazforge.jsonapi.core.model.Link;
@@ -15,6 +20,7 @@ import com.kazforge.jsonapi.example.boot.ArticleApplication;
 import com.kazforge.jsonapi.example.boot.Articles.Article;
 import com.kazforge.jsonapi.example.boot.Articles.Person;
 import com.kazforge.jsonapi.patch.PatchCommand;
+import com.kazforge.jsonapi.patch.PatchPresence;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
 import com.kazforge.jsonapi.spring.webmvc.JsonApiPatchTarget;
 import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
@@ -33,6 +39,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -259,6 +266,77 @@ class BootHttpTest {
   }
 
   @Test
+  void omittedReadOnlyMetaAllowsWritableLinkage() throws Exception {
+    var response =
+        exchange(
+            "PATCH",
+            "/read-only-meta/42",
+            """
+            {"data":{"type":"articles","id":"42","relationships":{"author":{"data":null}}}}
+            """,
+            API,
+            API);
+    assertEquals(204, response.statusCode(), response::body);
+    var changes = commands.lastPatch;
+    assertEquals(PatchPresence.present(null), changes.writer);
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      textBlock =
+          """
+          /data/meta | "meta":{"draft":true}
+          /data/relationships/author/meta | "relationships":{"author":{"data":null,"meta":{"draft":true}}}
+          """)
+  void rejectsReadOnlyPatchMetaBeforeCallingTheHandler(String pointer, String member)
+      throws Exception {
+    var previous = commands.lastPatch;
+    var request = "{\"data\":{\"type\":\"articles\",\"id\":\"42\"," + member + "}}";
+    var response = exchange("PATCH", "/read-only-meta/42", request, API, API);
+    assertEquals(400, response.statusCode(), response::body);
+    assertEquals(API, response.headers().firstValue("Content-Type").orElseThrow());
+    var error = body(response).at("/errors/0");
+    assertEquals("NON_DESERIALIZABLE_PROPERTY", error.path("code").asString());
+    assertEquals(pointer, error.at("/source/pointer").asString());
+    assertFalse(error.has("detail"));
+    assertSame(previous, commands.lastPatch);
+  }
+
+  @Test
+  void bindsWritableResourceAndRelationshipMeta() throws Exception {
+    var response =
+        exchange(
+            "PATCH",
+            "/writable-meta/42",
+            """
+            {"data":{"type":"articles","id":"42","meta":{"draft":true},
+              "relationships":{"author":{"data":{"type":"people","id":"7"},"meta":{"lead":false}}}}}
+            """,
+            API,
+            API);
+    assertEquals(204, response.statusCode(), response::body);
+    var changes = commands.writablePatch;
+    assertEquals(PatchPresence.present(Map.of("draft", true)), changes.meta());
+    assertEquals(PatchPresence.present(ResourceIdentifier.of("people", "7")), changes.author());
+    assertEquals(PatchPresence.present(Map.of("lead", false)), changes.authorMeta());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"{}", "{\"title\":\"Updated\"}", "{\"title\":null}"})
+  void invalidPatchDeclarationIsAlwaysAServerError(String attributes) throws Exception {
+    var request =
+        "{\"data\":{\"type\":\"articles\",\"id\":\"42\",\"attributes\":" + attributes + "}}";
+    var response = exchange("PATCH", "/invalid-patch/42", request, API, API);
+    assertEquals(500, response.statusCode(), response::body);
+    assertEquals(API, response.headers().firstValue("Content-Type").orElseThrow());
+    var error = body(response).at("/errors/0");
+    assertEquals("RESOURCE_BINDING_FAILED", error.path("code").asString());
+    assertFalse(error.has("source"));
+    assertFalse(error.has("detail"));
+  }
+
+  @Test
   void rejectsWildcardsNestedInGenericArraysAndOwnersBeforePatchBinding() throws Exception {
     String boxesBody = "{\"data\":{\"type\":\"boxes\",\"id\":\"1\",\"attributes\":{}}}";
     String innerBody = "{\"data\":{\"type\":\"inner-items\",\"id\":\"1\",\"attributes\":{}}}";
@@ -479,10 +557,72 @@ class BootHttpTest {
     }
   }
 
+  @JsonApiResource(type = "articles")
+  static class ReadOnlyMeta {
+    @JsonApiId public String id;
+
+    @JsonProperty("author")
+    @JsonApiRelationship
+    public PatchPresence<ResourceIdentifier> writer;
+
+    @JsonApiMeta
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public PatchPresence<Map<String, Boolean>> getMeta() {
+      return PatchPresence.omitted();
+    }
+
+    @JsonApiRelationshipMeta(relationship = "writer")
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public PatchPresence<Map<String, Boolean>> getAuthorMeta() {
+      return PatchPresence.omitted();
+    }
+  }
+
+  @JsonApiResource(type = "articles")
+  record WritableMeta(
+      @JsonApiId String id,
+      @JsonApiRelationship PatchPresence<ResourceIdentifier> author,
+      @JsonApiMeta PatchPresence<Map<String, Boolean>> meta,
+      @JsonApiRelationshipMeta(relationship = "author")
+          PatchPresence<Map<String, Boolean>> authorMeta) {}
+
+  @JsonApiResource(type = "articles")
+  @JsonIgnoreProperties("title")
+  static class InvalidPatch {
+    @JsonApiId public String id;
+
+    @JsonApiAttribute
+    public void setTitle(PatchPresence<String> title) {
+      fail("Ignored setter must not be called");
+    }
+  }
+
   @RestController
   @JsonApiEndpoint
   static class Commands {
     private final AtomicInteger genericPatchCalls = new AtomicInteger();
+    private volatile ReadOnlyMeta lastPatch;
+    private volatile WritableMeta writablePatch;
+
+    @PatchMapping("/read-only-meta/{id}")
+    @JsonApiPatchTarget("articles")
+    ResponseEntity<Void> readOnlyMeta(@RequestBody ReadOnlyMeta changes) {
+      lastPatch = changes;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/writable-meta/{id}")
+    @JsonApiPatchTarget("articles")
+    ResponseEntity<Void> writableMeta(@RequestBody WritableMeta changes) {
+      writablePatch = changes;
+      return ResponseEntity.noContent().build();
+    }
+
+    @PatchMapping("/invalid-patch/{id}")
+    @JsonApiPatchTarget("articles")
+    ResponseEntity<Void> invalidPatch(@RequestBody InvalidPatch changes) {
+      return ResponseEntity.noContent().build();
+    }
 
     @PostMapping("/uuid/articles")
     @JsonApiEndpoint(allowClientGeneratedIds = false)

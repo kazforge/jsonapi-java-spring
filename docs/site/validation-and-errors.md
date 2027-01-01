@@ -107,12 +107,12 @@ to their `@BindParam` keys.
 
 | HTTP status | Failure condition | Error `code` | `source` member |
 | --- | --- | --- | --- |
-| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/1.2.0/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
-| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/1.2.0/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
+| `400 Bad Request` | Malformed JSON or invalid JSON:API document structure | Core [`CodecFailureCategory`](https://jsonapi.kazforge.com/core/1.3.1/diagnostics/#what-failed) (`MALFORMED_JSON`, `UNEXPECTED_TOKEN`, `DUPLICATE_MEMBER`, `LOCAL_VALIDATION`, `AGGREGATE_VALIDATION`) | Omitted |
+| `400 Bad Request` | Unknown PATCH member, resource type mismatch, relationship cardinality mismatch, or identifier conversion failure | Core [`MappingDiagnostic`](https://jsonapi.kazforge.com/core/1.3.1/diagnostics/#what-failed) (`UNKNOWN_PATCH_MEMBER`, `RESOURCE_TYPE_MISMATCH`, `RELATIONSHIP_CARDINALITY_MISMATCH`, `IDENTIFIER_CONVERSION_FAILED`) or `INVALID_REQUEST_DOCUMENT` | Omitted |
 | `400 Bad Request` | Core rejects explicit JSON null on an ordinary typed PATCH attribute | `UNSUPPORTED_ATTRIBUTE_VALUE` | `source.pointer` at the supplied null |
-| `400 Bad Request` | Supplied read-only typed PATCH attribute (omission is valid) | `NON_DESERIALIZABLE_PROPERTY` | `source.pointer` at the supplied attribute |
+| `400 Bad Request` | Supplied read-only typed PATCH attribute, relationship linkage, resource `meta` or relationship `meta` | `NON_DESERIALIZABLE_PROPERTY` | `source.pointer` at the supplied member |
 | `400 Bad Request` | Typed relationship reference with `lid` or with identifier `meta` and no `RelationshipLinkage` wrapper | `UNSUPPORTED_REFERENCE_LOCAL_ID` or `UNSUPPORTED_REFERENCE_IDENTIFIER_META`, respectively | Omitted |
-| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed or over-depth `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/1.2.0/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
+| `400 Bad Request` | Invalid query syntax, repeated `include`/`sort`/`fields`, or disallowed or over-depth `include` on resource `GET`/`HEAD` or relationship linkage | Core [`QueryDiagnostic`](https://jsonapi.kazforge.com/core/1.3.1/diagnostics/#what-failed) (e.g. `INVALID_FIELDSET_SYNTAX`, `INVALID_PARAMETER_CARDINALITY`, `DISALLOWED_INCLUDE_PATH`) | `source.parameter` when decoded |
 | `400 Bad Request` | Invalid representation selection on a typed resource `POST` or `PATCH` | `INVALID_INCLUDE_PATH`, `DENIED_RELATIONSHIP_INCLUDE`, `INCLUDE_DEPTH_EXCEEDED`, `INVALID_FIELDSET_FIELD`, or `DENIED_FIELDSET_FIELD` | `source.parameter` with decoded `include` or `fields[TYPE]` |
 | `400 Bad Request` | Nonempty include or a supplied fieldset on a declared bodyless resource `POST` or `PATCH` | `DISALLOWED_INCLUDE_PATH` or `DISALLOWED_FIELD` | `source.parameter` |
 | `400 Bad Request` | Undeclared opaque query parameter on `@JsonApiQueryParams` | `UNSUPPORTED_QUERY_PARAMETER` | `source.parameter` |
@@ -124,7 +124,7 @@ to their `@BindParam` keys.
 | `406 Not Acceptable` | `Accept` header cannot be satisfied by bare `application/vnd.api+json` | `NOT_ACCEPTABLE` | `source.header: "Accept"` |
 | `409 Conflict` | Resource `PATCH` body `type` or `id` conflicts with endpoint route identity | `ENDPOINT_IDENTITY_MISMATCH` | Omitted |
 | `415 Unsupported Media Type` | Request body does not use valid `application/vnd.api+json` | `UNSUPPORTED_MEDIA_TYPE` | `source.header: "Content-Type"` |
-| `500 Internal Server Error` | Unsupported MVC conversion, server-side request binding, or representation validation configuration failure | `RESOURCE_BINDING_FAILED` | Omitted |
+| `500 Internal Server Error` | Invalid PATCH DTO declaration, unsupported MVC conversion, server-side request binding, or representation validation configuration failure | `RESOURCE_BINDING_FAILED` | Omitted |
 | `500 Internal Server Error` | Response serialization failure, including a selected include with an identity-only reference | `RESPONSE_SERIALIZATION_FAILED` | Omitted |
 
 ### Representation selection on mutations
@@ -147,7 +147,7 @@ An omitted include and `include=` both allow the mutation when supplied alone. A
 omits `included` for the former and writes an empty array for the latter. A present empty fieldset
 selects no fields of its type. Core checks the primary and included target schemas it can reach from
 the selection, including when the primary data is empty or null. The check performs no resource
-loading. See [Core's representation validation guide](https://jsonapi.kazforge.com/core/1.2.0/query-and-representation/#validate-the-selection-before-changing-data).
+loading. See [Core's representation validation guide](https://jsonapi.kazforge.com/core/1.3.1/query-and-representation/#validate-the-selection-before-changing-data).
 
 Pass the same configured runtime to the request-context interceptor and resource converter. Boot
 does this through its `JsonApi` bean. Use that bean in a replacement converter as well. A runtime
