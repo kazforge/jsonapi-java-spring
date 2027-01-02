@@ -5,8 +5,8 @@ description: "Validate JSON:API request bodies and query parameters, understand 
 
 # Help a client fix a request {#validation-and-errors}
 
-An editor sends `"title": null` in [a PATCH to article 42](resources-and-patch.md#partial-updates-with-patchpresence).
-How can the client tell which field failed?
+Try sending `"title": null` in [a PATCH to article 42](resources-and-patch.md#partial-updates-with-patchpresence).
+The error response points the client to `/data/attributes/title`.
 
 ## Validate the request body {#request-body-validation}
 

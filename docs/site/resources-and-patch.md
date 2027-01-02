@@ -6,7 +6,7 @@ description: "Return resource collections and nullable single resources, add top
 # Update an article and return resources {#resources-and-patch}
 
 An editor changes the title of [article 42](getting-started.md#create-an-article).
-How do you keep Ada as the author? Leave `author` out of the request.
+To keep Ada as the author, leave `author` out of the PATCH request.
 
 ```http
 PATCH /articles/42
@@ -300,7 +300,7 @@ public JsonApiResponse<List<Article>> list() {
 }
 ```
 
-For a single article, the client gets `"meta": {"total": 1}` and
+For a collection containing one article, the client gets `"meta": {"total": 1}` and
 `"links": {"self": "/articles"}` alongside the `data` array. Core still applies
 the request's `include` and `fields[TYPE]` selection.
 

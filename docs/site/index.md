@@ -5,10 +5,11 @@ description: "Choose the Spring Boot starter or standalone WebMVC adapter for JS
 
 # JSON:API 1.1 for Spring WebMVC {#jsonapi-java-spring}
 
-How do you serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from a Spring MVC controller?
-Mark it with `@JsonApiEndpoint` and return an article from your handler.
+To serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from Spring MVC, put
+`@JsonApiEndpoint` on a controller or just the handler you want to use.
 
 ```java
+@JsonApiEndpoint
 @GetMapping("/{id}")
 public Article get(@PathVariable("id") String id) {
     return articleService.findById(id);
@@ -16,7 +17,9 @@ public Article get(@PathVariable("id") String id) {
 ```
 
 The adapter negotiates the media type and uses [Core](https://jsonapi.kazforge.com/core/1.3.1/)
-to write the document. Your other MVC endpoints keep their usual behavior.
+to write the returned `Article` as a JSON:API document. On POST and PATCH, it also
+binds the request document to your Java objects. Other MVC endpoints keep their
+usual behavior.
 
 ## Follow the guide {#follow-the-guide}
 

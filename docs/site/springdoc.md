@@ -5,8 +5,8 @@ description: "Generate OpenAPI 3.1 schemas for JSON:API endpoints in Spring Boot
 
 # OpenAPI with Springdoc {#springdoc}
 
-How will an API client see your `Article` return type? OpenAPI should show a
-document with `data` and `attributes`, even though the method returns a Java record.
+The controller returns an `Article`. On the wire, the title appears at
+`data.attributes.title`. The Springdoc module describes that document in OpenAPI 3.1.
 
 Add the Springdoc module alongside the [Boot starter](getting-started.md#configure-the-application)
 at the same version. It includes Springdoc's WebMVC API. Use Boot's BOM to manage dependencies.

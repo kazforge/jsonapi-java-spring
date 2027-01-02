@@ -5,9 +5,9 @@ description: "Customize Spring Boot auto-configuration, override runtimes and co
 
 # Configure Spring MVC {#configuration}
 
-Want to let clients request `include=author`? Add a
-[representation policy](queries-and-representation.md#include-related-resources).
-You can keep the starter's runtime and converters.
+You can allow `include=author` with a single
+[representation policy](queries-and-representation.md#include-related-resources)
+bean and keep the starter's runtime and converters.
 
 ## Choose a Boot override {#spring-boot-auto-configuration}
 

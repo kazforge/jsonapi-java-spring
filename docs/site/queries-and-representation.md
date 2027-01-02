@@ -5,7 +5,8 @@ description: "Bind typed filter and pagination DTOs with @JsonApiQueryParams, co
 
 # Find articles and choose the response fields {#queries-and-representation}
 
-How do you fetch the second page of published articles, sorted by title from Z to A?
+This request fetches the second page of published articles, sorted by title from Z to A.
+The minus sign in `sort=-title` sets the descending order.
 
 ```http
 GET /articles?filter%5Bstatus%5D=PUBLISHED&page%5Bnumber%5D=2&page%5Bsize%5D=20&sort=-title

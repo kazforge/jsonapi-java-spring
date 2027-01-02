@@ -5,14 +5,14 @@ description: "Install jsonapi-java-spring in Spring Boot or standalone Spring We
 
 # Serve your first article with Spring Boot {#getting-started}
 
-What does a client get when a controller returns an `Article`? Try `GET /articles/42`
-with a fixed article first. You can run it without a database.
+Start with `GET /articles/42`. The controller returns a fixed article so you can
+try the endpoint without a database.
 
 ## Add the starter {#configure-the-application}
 
 Use a [Java 21+ Spring Boot servlet MVC application](index.md#compatibility) and add
-the starter from Maven Central. Using [standalone WebMVC](#standalone-webmvc)?
-Register the adapter there first, then pick up at the records below.
+the starter from Maven Central. If you use [standalone WebMVC](#standalone-webmvc),
+register the adapter there first, then pick up at the records below.
 
 <!-- x-release-please-start-version -->
 
