@@ -47,7 +47,7 @@ without rewriting the errors.
 
 `PatchPresenceValueExtractor` skips omitted fields and passes supplied values,
 including null, to Jakarta Validation. Boot registers it even for a custom
-`LocalValidatorFactoryBean`. For [standalone MVC](getting-started.md#standalone-webmvc),
+`LocalValidatorFactoryBean`. For [standalone MVC](configuration.md#standalone-webmvc),
 register it in `getValidator()`.
 
 - To prevent clearing the author, use `PatchPresence<@NotNull ResourceIdentifier>`.

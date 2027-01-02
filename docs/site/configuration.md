@@ -1,6 +1,6 @@
 ---
 title: "Configuration"
-description: "Customize Spring Boot auto-configuration, override runtimes and converters, inspect JsonApiRequestContext, and choose typed nullable resources or advanced raw JsonApiDocument responses."
+description: "Configure standalone WebMVC, customize Spring Boot defaults, inspect a request or write a JSON:API document directly."
 ---
 
 # Configure Spring MVC {#configuration}
@@ -113,7 +113,7 @@ private static JsonApiResourceHttpMessageConverter articleConverter(JsonApi runt
 
 === "Standalone WebMVC"
 
-    In the [standalone setup](getting-started.md#standalone-webmvc), replace the resource
+    In the [standalone setup](#standalone-webmvc), replace the resource
     converter registration in `configureMessageConverters` with:
 
     ```java
@@ -123,10 +123,10 @@ private static JsonApiResourceHttpMessageConverter articleConverter(JsonApi runt
 The callback takes precedence over `@JsonApiPatchTarget` for every resource `PATCH` body read.
 Handle each supported route; returning `null` produces a `500` configuration error.
 
-## Manual WebMVC ownership in Spring Boot {#manual-webmvc-ownership}
+## Configure MVC manually in Spring Boot {#manual-webmvc-ownership}
 
 Adding `@EnableWebMvc` disables Boot's `WebMvcAutoConfiguration`. That also turns off
-`JsonApiWebMvcAutoConfiguration`, so [register the components yourself](getting-started.md#standalone-webmvc).
+`JsonApiWebMvcAutoConfiguration`, so [register the components yourself](#standalone-webmvc).
 
 To keep Boot’s MVC setup and register just the JSON:API components yourself,
 exclude the adapter’s auto-configuration.
@@ -138,6 +138,123 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication(exclude = JsonApiWebMvcAutoConfiguration.class)
 public class Application {}
 ```
+
+## Set up standalone WebMVC {#standalone-webmvc}
+
+In a Spring Framework **7.0.x** (minimum **7.0.9**) servlet MVC application, add the adapter:
+
+<!-- x-release-please-start-version -->
+
+=== "Gradle Kotlin DSL"
+
+    ```kotlin
+    dependencies {
+        implementation("com.kazforge:jsonapi-java-spring-webmvc:1.2.0")
+    }
+    ```
+
+=== "Maven"
+
+    ```xml
+    <dependency>
+        <groupId>com.kazforge</groupId>
+        <artifactId>jsonapi-java-spring-webmvc</artifactId>
+        <version>1.2.0</version>
+    </dependency>
+    ```
+
+<!-- x-release-please-end -->
+
+Also add `com.kazforge:jsonapi-java-jackson3:1.3.1` for the
+[Core runtime](https://jsonapi.kazforge.com/core/1.3.1/getting-started/) used below, and
+a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
+default message interpolator needs a Jakarta EL implementation. If your servlet container does
+not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
+
+Expose `JsonApi` as a bean and register the MVC components:
+
+```java
+import com.kazforge.jsonapi.api.JsonApi;
+import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiRelationshipHttpMessageConverter;
+import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageConverter;
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorHttpMessageConverter;
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiProtocolExceptionResolver;
+import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationAdvice;
+import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationInterceptor;
+import com.kazforge.jsonapi.spring.webmvc.request.JsonApiQueryParamsArgumentResolver;
+import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextArgumentResolver;
+import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextInterceptor;
+import com.kazforge.jsonapi.spring.webmvc.validation.PatchPresenceValueExtractor;
+import java.util.List;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.http.converter.HttpMessageConverters;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
+import org.springframework.web.method.support.HandlerMethodArgumentResolver;
+import org.springframework.web.servlet.HandlerExceptionResolver;
+import org.springframework.web.servlet.config.annotation.EnableWebMvc;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
+import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
+import tools.jackson.databind.json.JsonMapper;
+
+@Configuration(proxyBeanMethods = false)
+@EnableWebMvc
+public class JsonApiWebMvcConfig implements WebMvcConfigurer {
+    private final JsonApi runtime;
+
+    public JsonApiWebMvcConfig(JsonApi runtime) {
+        this.runtime = runtime;
+    }
+
+    @Bean
+    public static JsonApi jsonApi() {
+        return JsonApiJackson3.jsonApi(JsonMapper.builder().build());
+    }
+
+    @Bean
+    public JsonApiMediaNegotiationAdvice jsonApiMediaNegotiationAdvice() {
+        return new JsonApiMediaNegotiationAdvice();
+    }
+
+    @Override
+    public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
+        builder.addCustomConverter(new JsonApiErrorHttpMessageConverter(runtime));
+        builder.addCustomConverter(new JsonApiRelationshipHttpMessageConverter(runtime));
+        builder.addCustomConverter(new JsonApiResourceHttpMessageConverter(runtime));
+    }
+
+    @Override
+    public LocalValidatorFactoryBean getValidator() {
+        var validator = new LocalValidatorFactoryBean();
+        validator.setConfigurationInitializer(
+            configuration -> configuration.addValueExtractor(new PatchPresenceValueExtractor()));
+        return validator;
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        // Negotiate media types before parsing the query.
+        registry.addInterceptor(new JsonApiMediaNegotiationInterceptor());
+        registry.addInterceptor(new JsonApiRequestContextInterceptor(runtime));
+    }
+
+    @Override
+    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
+        resolvers.add(new JsonApiRequestContextArgumentResolver());
+        resolvers.add(new JsonApiQueryParamsArgumentResolver());
+    }
+
+    @Override
+    public void extendHandlerExceptionResolvers(List<HandlerExceptionResolver> resolvers) {
+        // With standard @EnableWebMvc, application @ExceptionHandler methods run first.
+        resolvers.add(1, new JsonApiProtocolExceptionResolver(runtime));
+    }
+}
+```
+
+Continue with [the article and author records](getting-started.md#define-the-resource-dtos)
+and the controller in Getting started.
 
 ## Inspecting request context directly (`JsonApiRequestContext`) {#inspecting-request-context-directly}
 

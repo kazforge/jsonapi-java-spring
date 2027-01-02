@@ -25,7 +25,7 @@ usual behavior.
 
 [Serve your first article with Spring Boot](getting-started.md), then accept a create request
 that names Ada as the author. If you configure MVC yourself, start with
-[standalone WebMVC](getting-started.md#standalone-webmvc).
+[standalone WebMVC](configuration.md#standalone-webmvc).
 
 | What do you want to do next? | Guide |
 | --- | --- |
@@ -35,12 +35,6 @@ that names Ada as the author. If you configure MVC yourself, start with
 | Show a client which field to fix | [Validation and errors](validation-and-errors.md) |
 | Use your own runtime or converters | [Configuration](configuration.md) |
 | Describe the endpoints in OpenAPI 3.1 | [OpenAPI with Springdoc](springdoc.md) |
-
-## Application boundaries {#application-boundaries}
-
-You choose the routes, authorize requests, run queries and save changes. For example, the
-adapter can bind an author's ID from a request. Your service checks whether the person exists
-and whether the caller can assign them to the article.
 
 ## Release status {#release-status}
 

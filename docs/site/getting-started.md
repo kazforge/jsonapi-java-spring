@@ -1,6 +1,6 @@
 ---
 title: "Getting started"
-description: "Install jsonapi-java-spring in Spring Boot or standalone Spring WebMVC and build your first JSON:API controller."
+description: "Build a Spring Boot controller that serves a JSON:API article, then create an article and read it back."
 ---
 
 # Serve your first article with Spring Boot {#getting-started}
@@ -11,8 +11,8 @@ try the endpoint without a database.
 ## Add the starter {#configure-the-application}
 
 Use a [Java 21+ Spring Boot servlet MVC application](index.md#compatibility) and add
-the starter from Maven Central. If you use [standalone WebMVC](#standalone-webmvc),
-register the adapter there first, then pick up at the records below.
+the starter from Maven Central. If you configure MVC yourself, follow the
+[standalone WebMVC setup](configuration.md#standalone-webmvc) first.
 
 <!-- x-release-please-start-version -->
 
@@ -230,119 +230,3 @@ from `GET /articles/42/author` to send `{"data":null}`.
 
 [Update the article with PATCH](resources-and-patch.md#partial-updates-with-patchpresence)
 to change the title and keep Ada as the author.
-
-## Standalone WebMVC {#standalone-webmvc}
-
-In a Spring Framework **7.0.x** (minimum **7.0.9**) servlet MVC application, add the adapter:
-
-<!-- x-release-please-start-version -->
-
-=== "Gradle Kotlin DSL"
-
-    ```kotlin
-    dependencies {
-        implementation("com.kazforge:jsonapi-java-spring-webmvc:1.2.0")
-    }
-    ```
-
-=== "Maven"
-
-    ```xml
-    <dependency>
-        <groupId>com.kazforge</groupId>
-        <artifactId>jsonapi-java-spring-webmvc</artifactId>
-        <version>1.2.0</version>
-    </dependency>
-    ```
-
-<!-- x-release-please-end -->
-
-Also add `com.kazforge:jsonapi-java-jackson3:1.3.1` for the
-[Core runtime](https://jsonapi.kazforge.com/core/1.3.1/getting-started/) used below, and
-a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
-default message interpolator needs a Jakarta EL implementation. If your servlet container does
-not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
-
-Expose `JsonApi` as a bean and register the MVC components:
-
-```java
-import com.kazforge.jsonapi.api.JsonApi;
-import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiRelationshipHttpMessageConverter;
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageConverter;
-import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorHttpMessageConverter;
-import com.kazforge.jsonapi.spring.webmvc.error.JsonApiProtocolExceptionResolver;
-import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationAdvice;
-import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationInterceptor;
-import com.kazforge.jsonapi.spring.webmvc.request.JsonApiQueryParamsArgumentResolver;
-import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextArgumentResolver;
-import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextInterceptor;
-import com.kazforge.jsonapi.spring.webmvc.validation.PatchPresenceValueExtractor;
-import java.util.List;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.http.converter.HttpMessageConverters;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
-import org.springframework.web.method.support.HandlerMethodArgumentResolver;
-import org.springframework.web.servlet.HandlerExceptionResolver;
-import org.springframework.web.servlet.config.annotation.EnableWebMvc;
-import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
-import tools.jackson.databind.json.JsonMapper;
-
-@Configuration(proxyBeanMethods = false)
-@EnableWebMvc
-public class JsonApiWebMvcConfig implements WebMvcConfigurer {
-    private final JsonApi runtime;
-
-    public JsonApiWebMvcConfig(JsonApi runtime) {
-        this.runtime = runtime;
-    }
-
-    @Bean
-    public static JsonApi jsonApi() {
-        return JsonApiJackson3.jsonApi(JsonMapper.builder().build());
-    }
-
-    @Bean
-    public JsonApiMediaNegotiationAdvice jsonApiMediaNegotiationAdvice() {
-        return new JsonApiMediaNegotiationAdvice();
-    }
-
-    @Override
-    public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
-        builder.addCustomConverter(new JsonApiErrorHttpMessageConverter(runtime));
-        builder.addCustomConverter(new JsonApiRelationshipHttpMessageConverter(runtime));
-        builder.addCustomConverter(new JsonApiResourceHttpMessageConverter(runtime));
-    }
-
-    @Override
-    public LocalValidatorFactoryBean getValidator() {
-        var validator = new LocalValidatorFactoryBean();
-        validator.setConfigurationInitializer(
-            configuration -> configuration.addValueExtractor(new PatchPresenceValueExtractor()));
-        return validator;
-    }
-
-    @Override
-    public void addInterceptors(InterceptorRegistry registry) {
-        // Negotiate media types before parsing the query.
-        registry.addInterceptor(new JsonApiMediaNegotiationInterceptor());
-        registry.addInterceptor(new JsonApiRequestContextInterceptor(runtime));
-    }
-
-    @Override
-    public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-        resolvers.add(new JsonApiRequestContextArgumentResolver());
-        resolvers.add(new JsonApiQueryParamsArgumentResolver());
-    }
-
-    @Override
-    public void extendHandlerExceptionResolvers(List<HandlerExceptionResolver> resolvers) {
-        // With standard @EnableWebMvc, application @ExceptionHandler methods run first.
-        resolvers.add(1, new JsonApiProtocolExceptionResolver(runtime));
-    }
-}
-```
-
-Now [define the article and its author](#define-the-resource-dtos) and use the same controller.

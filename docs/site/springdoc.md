@@ -66,54 +66,58 @@ Under **Server response**, look for 200 and this response body.
 ```
 
 Now open **Schema** under the documented 200 response. Compare the title and
-author with the values above. **Example Value** is a generated illustration.
+author with the values above. **Example Value** shows a generated sample.
 **Server response** shows what the controller actually returned.
 
 ## Generated schemas {#operation-schemas}
 
-Save the [OpenAPI 3.1 document](http://localhost:8080/v3/api-docs). Run this
-command again after each restart. The `jq` excerpts show one selected value per line.
+Expand `data` in the GET response schema. Under `attributes`, the title is a string.
+Under `relationships.author`, `data` can be a `people` identifier or `null`.
 
-```bash
-curl -fsS http://localhost:8080/v3/api-docs -o openapi.json
-```
+??? example "Inspect the response schema with jq"
 
-### Follow the article from the response to the title
+    Save the [OpenAPI document](http://localhost:8080/v3/api-docs) as `openapi.json`.
+    Refresh the file after each restart if you want to run the other `jq` examples.
 
-The GET points to a document. Its `data` property points to a reusable resource.
+    ```bash
+    curl -fsS http://localhost:8080/v3/api-docs -o openapi.json
+    ```
 
-```bash
-jq -c '.paths["/articles/42"].get.responses["200"].content["application/vnd.api+json"].schema,
-       .components.schemas["JsonApi.Article.ResponseDocument"].properties.data' openapi.json
-```
+    Follow the two references from the GET response to the article resource.
 
-```text
-{"$ref":"#/components/schemas/JsonApi.Article.ResponseDocument"}
-{"$ref":"#/components/schemas/JsonApi.Article.ResponseResource"}
-```
+    ```bash
+    jq -c '.paths["/articles/42"].get.responses["200"].content["application/vnd.api+json"].schema,
+           .components.schemas["JsonApi.Article.ResponseDocument"].properties.data' openapi.json
+    ```
 
-The title is a string. The author can be absent. When present, the identifier
-names a resource of type `people`.
+    ```text
+    {"$ref":"#/components/schemas/JsonApi.Article.ResponseDocument"}
+    {"$ref":"#/components/schemas/JsonApi.Article.ResponseResource"}
+    ```
 
-```bash
-jq -c '.components.schemas["JsonApi.Article.ResponseResource"].properties |
-       .attributes.properties.title,
-       (.relationships.properties.author.properties.data | .type, .properties)' openapi.json
-```
+    Inspect the title and the author's identifier.
 
-```text
-{"type":"string"}
-["object","null"]
-{"type":{"type":"string","enum":["people"]},"id":{"type":"string"}}
-```
+    ```bash
+    jq -c '.components.schemas["JsonApi.Article.ResponseResource"].properties |
+           .attributes.properties.title,
+           (.relationships.properties.author.properties.data | .type, .properties)' openapi.json
+    ```
+
+    ```text
+    {"type":"string"}
+    ["object","null"]
+    {"type":{"type":"string","enum":["people"]},"id":{"type":"string"}}
+    ```
 
 ### Create an article and change its title
 
 Switch to the [controller with a service](getting-started.md#create-an-article)
-and add the [PATCH handler](resources-and-patch.md#declare-trusted-route-identity).
-Keep `@JsonApiPatchTarget("articles")`. Use a [typed author reference](resources-and-patch.md#typed-relationships)
-in both request records. Import `com.kazforge.jsonapi.mapping.ResourceReference.ById`
-and replace just the last component in each record.
+and add [`ArticlePatch`](resources-and-patch.md#partial-updates-with-patchpresence)
+and its [PATCH handler](resources-and-patch.md#declare-trusted-route-identity).
+
+Use [`ById<Person, String>`](resources-and-patch.md#typed-relationships) for the author
+so Springdoc can infer the target type `people`. Import
+`com.kazforge.jsonapi.mapping.ResourceReference.ById` and update the two fields.
 
 ```java
 // ArticleCreateRequest
@@ -123,23 +127,12 @@ and replace just the last component in each record.
 @JsonApiRelationship PatchPresence<ById<Person, String>> author
 ```
 
-Use `ById<Person, String>` in the service's `authorPatch` parameter and both
-switch cases. For either request, resolve a supplied person by `identifier.id()`.
-Restart, refresh `openapi.json` and check the request schemas.
+In the service's `authorPatch` parameter and both switch cases, replace `ResourceIdentifier`
+with `ById<Person, String>`. Use `identifier.id()` to look up a supplied author.
 
-```bash
-jq -c '(.paths["/articles"].post, .paths["/articles/{id}"].patch) |
-       .requestBody.content["application/vnd.api+json"].schema' openapi.json
-```
-
-```text
-{"$ref":"#/components/schemas/JsonApi.ArticleCreateRequest.Create.ServerId.Group-DefaultDocument"}
-{"$ref":"#/components/schemas/JsonApi.ArticlePatch.Patch.Group-DefaultDocument"}
-```
-
-Reload Swagger UI. With Ada available as person `7`, expand **POST /articles**,
-click **Try it out**, select `application/vnd.api+json` and replace the sample
-body with this request. Click **Execute**.
+Restart the application and reload Swagger UI. With Ada available as person `7`,
+expand **POST /articles**, click **Try it out**, select `application/vnd.api+json` and
+replace the sample body with this request. Click **Execute**.
 
 ```json
 {
@@ -166,41 +159,60 @@ click **Execute**.
 ```
 
 The 200 response has the revised title and still identifies Ada as the author.
-Check which fields are required, what constrains the title and whether you
-can clear the author.
 
-```bash
-jq -c '.components.schemas["JsonApi.ArticlePatch.Patch.Group-DefaultResource"] |
-       .required, .properties.attributes.properties.title,
-       .properties.relationships.properties.author.properties.data.type' openapi.json
-```
-
-```text
-["id","type"]
-{"type":"string","allOf":[{"pattern":"[^\\t-\\r ]"}],"minLength":1}
-["object","null"]
-```
-
-Only `id` and `type` are required on the resource. A supplied title must be
+Only `id` and `type` are required on the PATCH resource. A supplied title must be
 nonblank. To clear the author, send `"author":{"data":null}` inside `relationships`.
+
+??? example "Check the POST and PATCH schemas with jq"
+
+    Refresh [openapi.json](http://localhost:8080/v3/api-docs) and compare the two request bodies.
+
+    ```bash
+    jq -c '(.paths["/articles"].post, .paths["/articles/{id}"].patch) |
+           .requestBody.content["application/vnd.api+json"].schema' openapi.json
+    ```
+
+    ```text
+    {"$ref":"#/components/schemas/JsonApi.ArticleCreateRequest.Create.ServerId.Group-DefaultDocument"}
+    {"$ref":"#/components/schemas/JsonApi.ArticlePatch.Patch.Group-DefaultDocument"}
+    ```
+
+    Check the required fields, the title constraint and the allowed types for the author.
+
+    ```bash
+    jq -c '.components.schemas["JsonApi.ArticlePatch.Patch.Group-DefaultResource"] |
+           .required, .properties.attributes.properties.title,
+           .properties.relationships.properties.author.properties.data.type' openapi.json
+    ```
+
+    ```text
+    ["id","type"]
+    {"type":"string","allOf":[{"pattern":"[^\\t-\\r ]"}],"minLength":1}
+    ["object","null"]
+    ```
 
 ### Query parameters
 
 Add [`search`](queries-and-representation.md#typed-query-parameter-binding) and the
 [author include policy](queries-and-representation.md#include-related-resources).
-Restart and refresh the spec. The collection GET now exposes these parameters.
+Restart and open **GET /articles** in Swagger UI. Under **Parameters**, find
+`page[size]`. Its range of 1 to 100 comes from `@Min` and `@Max` on `ArticleQuery`.
 
-```bash
-jq -c '.paths["/articles"].get.parameters |
-       (map(.name), (.[] | select(.name == "page[size]").schema))' openapi.json
-```
+??? example "List the query parameters with jq"
 
-```text
-["filter[status]","page[number]","page[size]","fields[articles]","fields[people]","include","sort"]
-{"type":"integer","format":"int32","maximum":100,"minimum":1}
-```
+    Refresh [openapi.json](http://localhost:8080/v3/api-docs) to pick up the collection endpoint.
 
-The page size ranges from 1 to 100, just as in `ArticleQuery`. Springdoc uses the `@BindParam` names
+    ```bash
+    jq -c '.paths["/articles"].get.parameters |
+           (map(.name), (.[] | select(.name == "page[size]").schema))' openapi.json
+    ```
+
+    ```text
+    ["filter[status]","page[number]","page[size]","fields[articles]","fields[people]","include","sort"]
+    {"type":"integer","format":"int32","maximum":100,"minimum":1}
+    ```
+
+Springdoc uses the `@BindParam` names
 on the `@JsonApiQueryParams` constructor. Lists use repeated keys.
 Your application chooses the pagination metadata and link names.
 
@@ -221,17 +233,20 @@ Give the GET example a recognizable title. In `Article.java`, import
 ```
 
 Restart and reload the GET in Swagger UI. **Example Value** now shows
-`"title": "Working with JSON:API"`. In the refreshed spec, the example lives
-on the shared response field.
+`"title": "Working with JSON:API"`.
 
-```bash
-jq -c '.components.schemas["JsonApi.Article.ResponseResource"]
-       .properties.attributes.properties.title' openapi.json
-```
+??? example "Find the example in the OpenAPI document with jq"
 
-```text
-{"type":"string","example":"Working with JSON:API"}
-```
+    Refresh [openapi.json](http://localhost:8080/v3/api-docs) and inspect the shared title field.
+
+    ```bash
+    jq -c '.components.schemas["JsonApi.Article.ResponseResource"]
+           .properties.attributes.properties.title' openapi.json
+    ```
+
+    ```text
+    {"type":"string","example":"Working with JSON:API"}
+    ```
 
 For a complete request or an application error, use `@ExampleObject` in the
 `@Content` of Swagger's `@RequestBody` or `@ApiResponse`. Set `mediaType` to
