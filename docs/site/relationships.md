@@ -170,8 +170,8 @@ If a request fails, check the following.
 | 400 | For the linkage handlers above, omit `include` or send `include=`. On POST, PATCH or DELETE, a nonempty `include` triggers `DISALLOWED_INCLUDE_PATH` with `source.parameter` set to `include` before the handler runs, even with an optional body or a 204 response. |
 | 500 | Check the handler signature. The adapter rejects PUT, raw `List`, POST or DELETE with `JsonApiToOneRelationship`, and PATCH with `@RequestBody ResourceIdentifier`. |
 
-If your handler writes its own response and Spring does not bind a linkage request body,
-your application decides which includes to allow.
+For example, a `void` handler that writes directly to `HttpServletResponse` and binds
+no linkage request body can decide which includes to allow.
 
 ## Return linkage with links and metadata
 
