@@ -3,37 +3,30 @@ title: "Configuration"
 description: "Customize Spring Boot auto-configuration, override runtimes and converters, inspect JsonApiRequestContext, and choose typed nullable resources or advanced raw JsonApiDocument responses."
 ---
 
-# Customize runtimes, policies, converters, and MVC wiring {#configuration}
+# Configure Spring MVC {#configuration}
 
-## Spring Boot auto-configuration and bean overrides {#spring-boot-auto-configuration}
+Want to let clients request `include=author`? Add a
+[representation policy](queries-and-representation.md#include-related-resources).
+You can keep the starter's runtime and converters.
 
-In Boot-managed servlet MVC, the starter installs its **default** resource, relationship, and
-error converters through `ServerHttpMessageConvertersCustomizer`. They do not affect `RestClient`
-or `RestTemplate`.
-
-Declaring a converter bean of one of those types (for example, `@Bean JsonApiResourceHttpMessageConverter`)
-suppresses **only the matching starter customizer**. Boot collects `HttpMessageConverter` beans for
-both its server and client builders, so Boot-configured clients may receive that bean too. For a
-server-only replacement, use a [server customizer](#custom-converter-and-programmatic-patch-identity)
-without exposing the converter as a bean.
+## Choose a Boot override {#spring-boot-auto-configuration}
 
 | To customize | What to provide |
 | --- | --- |
-| Representation | A `RepresentationPolicy` bean for the default runtime; [include paths](queries-and-representation.md#include-related-resources) are denied by default. |
+| Representation | A `RepresentationPolicy` bean for the default runtime. |
 | Runtime | A `JsonApi` bean to replace the runtime built from Boot's `JsonMapper`. |
 | Error handling | A `JsonApiProtocolExceptionResolver` bean replaces the [default error handling](validation-and-errors.md#standard-mvc-and-status-errors) for JSON:API endpoints. |
 | Document writer or media negotiation advice | A bean of type `JsonApiDocumentResponseWriter` or `JsonApiMediaNegotiationAdvice` replaces the corresponding default. |
 
 ## Custom `JsonApi` runtime {#custom-jsonapi-runtime}
 
-In Spring Boot, property naming strategies (such as `spring.jackson.property-naming-strategy`),
-custom serializers/deserializers, and modules configured on Boot's
-`tools.jackson.databind.json.JsonMapper` are inherited automatically by the default `JsonApi` bean.
+The starter uses Boot's `tools.jackson.databind.json.JsonMapper`. It picks up your
+modules, serializers, deserializers and settings such as `spring.jackson.property-naming-strategy`.
 
-Declare an explicit `@Bean JsonApi` when you need Core runtime settings beyond
-`RepresentationPolicy`—such as a custom `IdentifierConverter`, `RelationshipLinkageMapper`,
-`ResourceDecoratorRegistry`, or a default `jsonApiVersion("1.1")` on resource writes (see Core's
-[Configuration guide](https://jsonapi.kazforge.com/core/1.3.1/configuration/)):
+Suppose every resource response should include `"jsonapi": {"version": "1.1"}`.
+Build a `JsonApi` bean with the same mapper and set a default version.
+You can also configure an `IdentifierConverter`, `RelationshipLinkageMapper` or
+`ResourceDecoratorRegistry` on [Core's builder](https://jsonapi.kazforge.com/core/1.3.1/configuration/).
 
 ```java
 import com.kazforge.jsonapi.api.JsonApi;
@@ -59,13 +52,21 @@ on the builder.
 Custom `JsonApi` implementations must support Core's source-aware `readCreateWithSources` and
 `bindPatchWithSources` operations for conventional resource create and typed PATCH binding.
 
-## Custom converter and programmatic PATCH identity {#custom-converter-and-programmatic-patch-identity}
+## Replace a converter or resolve PATCH identity centrally {#custom-converter-and-programmatic-patch-identity}
 
-Most applications should annotate resource PATCH methods with `@JsonApiPatchTarget` (see
-[Resources and PATCH](resources-and-patch.md#declare-trusted-route-identity)).
+The starter adds its resource, relationship and error converters through
+`ServerHttpMessageConvertersCustomizer`. Its defaults leave `RestClient` and
+`RestTemplate` alone.
+
+If you declare a converter bean, the starter skips only the matching customizer.
+Boot collects `HttpMessageConverter` beans for both servers and clients.
+For a server-only replacement, use the customizer below and keep the converter
+itself out of the bean registry.
+
+For a single route, use [`@JsonApiPatchTarget`](resources-and-patch.md#declare-trusted-route-identity).
 
 To resolve identity centrally, construct the converter with a callback instead. This example
-recognizes only the article route; it takes the ID from the matched path, never from the body:
+recognizes only the article route and takes the ID from the matched path.
 
 ```java
 import com.kazforge.jsonapi.api.JsonApi;
@@ -112,7 +113,7 @@ private static JsonApiResourceHttpMessageConverter articleConverter(JsonApi runt
 
 === "Standalone WebMVC"
 
-    In the [standalone setup](getting-started.md#configure-the-application), replace the resource
+    In the [standalone setup](getting-started.md#standalone-webmvc), replace the resource
     converter registration in `configureMessageConverters` with:
 
     ```java
@@ -124,13 +125,11 @@ Handle each supported route; returning `null` produces a `500` configuration err
 
 ## Manual WebMVC ownership in Spring Boot {#manual-webmvc-ownership}
 
-- **Full `@EnableWebMvc` control:** Adding `@EnableWebMvc` to a Spring Boot application disables
-  Boot's `WebMvcAutoConfiguration`, which also causes `JsonApiWebMvcAutoConfiguration` to back off.
-  Register the JSON:API WebMVC components manually as shown in
-  the **Standalone WebMVC** tab in [Getting started](getting-started.md#configure-the-application).
-- **Keeping Boot MVC while wiring JSON:API manually:** To keep Boot's `WebMvcAutoConfiguration`
-  active while registering the JSON:API components yourself, exclude
-  `JsonApiWebMvcAutoConfiguration` as a unit:
+Adding `@EnableWebMvc` disables Boot's `WebMvcAutoConfiguration`. That also turns off
+`JsonApiWebMvcAutoConfiguration`, so [register the components yourself](getting-started.md#standalone-webmvc).
+
+To keep Boot’s MVC setup and register just the JSON:API components yourself,
+exclude the adapter’s auto-configuration.
 
 ```java
 import com.kazforge.jsonapi.spring.boot.JsonApiWebMvcAutoConfiguration;
@@ -166,36 +165,21 @@ public List<Article> list(JsonApiRequestContext context) {
 - `context.query()` returns the immutable `JsonApiQuery` (`selection()`, `sort()`, `filter()`,
   `page()`, `unprocessed()`).
 
-## Nullable related resources (`JsonApiNullableResponse`) {#nullable-related-resources}
+## When the author is optional {#nullable-related-resources}
 
-For an ordinary endpoint that returns one resource or explicit `"data":null`, return
-`JsonApiNullableResponse<T>` instead of building a document. The adapter writes the resource or the
-explicit null primary data, applying the declared resource type, sparse fieldsets, `include`
-policy, and configured envelope:
+Use [`JsonApiNullableResponse<Person>`](resources-and-patch.md#nullable-single-resources)
+to keep field and include checks even when the author is absent.
 
-```java
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
+## Write a document directly {#advanced-document-responses}
 
-@GetMapping("/{id}/author")
-public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
-    return JsonApiNullableResponse.of(articleService.author(id));
-}
-```
-
-An existing article without an author returns `200 OK` with `{"data":null}`; a missing article is an
-application-owned `404 Not Found`. Plain Java `null` and `204 No Content` remain bodyless. See
-[Resources and PATCH](resources-and-patch.md#nullable-single-resources) and
-[Relationship linkage](relationships.md#nullable-related-resources).
-
-## Advanced document responses (`JsonApiDocumentResponseWriter`) {#advanced-document-responses}
-
-`JsonApiDocumentResponseWriter` remains available for genuinely advanced document shapes that the
-typed resource responses do not cover, such as links-only or meta-only relationship documents,
-custom top-level members beyond `DocumentEnvelope`, or explicitly composed primary and included
-resources. It is not needed for ordinary nullable resource responses.
+Use `JsonApiDocumentResponseWriter` for a links-only or meta-only relationship,
+top-level members beyond `DocumentEnvelope`, or a document where you assemble
+primary and included resources yourself. For example, [write a relationship with a related link](relationships.md#return-linkage-with-links-and-metadata).
 
 Boot supplies the writer bean. In standalone WebMVC, expose `new JsonApiDocumentResponseWriter(runtime)`
 as a bean. The writer sets `Content-Type: application/vnd.api+json` and `Vary: Accept` and returns
 a safe `500` if serialization fails. See Core's
 [Relationships and documents guide](https://jsonapi.kazforge.com/core/1.3.1/relationships-and-documents/#preserve-document-state)
 for document shapes and low-level authoring.
+
+To describe the controller in OpenAPI 3.1, [add Springdoc](springdoc.md).

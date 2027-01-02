@@ -3,57 +3,21 @@ title: "Validation and errors"
 description: "Validate JSON:API request bodies and query parameters, understand default protocol errors, and return application error documents."
 ---
 
-# Validate inputs and return safe JSON:API error documents {#validation-and-errors}
+# Help a client fix a request {#validation-and-errors}
 
-On `@JsonApiEndpoint` handlers, the adapter returns safe JSON:API errors for invalid requests
-and declared HTTP errors. Use `JsonApiErrorResponse` to return your own error documents.
+An editor sends `"title": null` in [a PATCH to article 42](resources-and-patch.md#partial-updates-with-patchpresence).
+How can the client tell which field failed?
 
-## Request-body validation (`@Valid @RequestBody`) {#request-body-validation}
+## Validate the request body {#request-body-validation}
 
-Add `@Valid` (`jakarta.validation.Valid`) to `@RequestBody` resource create (`POST`) and typed
-`PATCH` DTO parameters.
+Use `@Valid @RequestBody` on a create or typed PATCH parameter. In `ArticlePatch`,
+`PatchPresence<@NotBlank String> title` lets the editor leave the title alone.
+Supplying null or a blank string violates `@NotBlank`.
 
-### Validating `PatchPresence<T>` members {#validating-patchpresence-members}
+### Find the field in the request {#default-validation-error-responses}
 
-`PatchPresenceValueExtractor`
-(`com.kazforge.jsonapi.spring.webmvc.validation.PatchPresenceValueExtractor`) integrates
-`PatchPresence<T>` with Jakarta Validation 3.1:
-
-- **Spring Boot:** The starter supplies the extractor automatically, including when the application
-  defines a custom `LocalValidatorFactoryBean`.
-- **Standalone Spring WebMVC:** Register `new PatchPresenceValueExtractor()` on
-  `LocalValidatorFactoryBean` in `WebMvcConfigurer#getValidator()` (see the **Standalone WebMVC**
-  tab in [Getting started](getting-started.md#configure-the-application)).
-
-How extraction works on a typed PATCH DTO such as `ArticlePatch`:
-
-- **`PatchPresence.Omitted`:** Emits nothing to the validator, so constraints on omitted members are
-  skipped.
-- **`PatchPresence.Present(value)`:** Extracts `value`—including explicit `null`—and validates
-  type-use constraints (such as `PatchPresence<@NotBlank String> title` or
-  `PatchPresence<@NotNull ResourceIdentifier> author`) as well as cascaded nested objects
-  (`PatchPresence<@Valid Section>`).
-- **Class-level and nested atomic rules:** Class-level constraints on the PATCH DTO can inspect
-  `PatchPresence` components directly (for example, to require at least one non-omitted change), and
-  missing fields inside a supplied atomic object replacement still validate normally.
-
-### Default validation error responses and source pointers {#default-validation-error-responses}
-
-When `@Valid @RequestBody` fails on a bound create or typed PATCH DTO,
-`JsonApiProtocolExceptionResolver` responds with HTTP **`400 Bad Request`**,
-`Content-Type: application/vnd.api+json`, and `Vary: Accept`:
-
-- Property violations emit code `INVALID_FIELD` and title `"Invalid field value"`.
-- A violation on the resource object itself emits code `INVALID_RESOURCE`, title `"Invalid resource"`,
-  and pointer `"/data"`.
-- For a field violation, `source.pointer` identifies the submitted member when its location is
-  known. A missing nested member can point to its nearest supplied ancestor: if the client sends
-  `"section": {}` without a required child, the pointer can be `/data/attributes/section`.
-  If no location can be established, as with an omitted top-level attribute, the error has no `source`.
-- **No sensitive leakage:** Constraint messages, Spring binding codes, and rejected input values are
-  never included in the response.
-
-For example, sending `"title": null` in `PATCH /articles/42` against `ArticlePatch` returns:
+The default response is `400 Bad Request` with `Content-Type: application/vnd.api+json`
+and `Vary: Accept`. Follow `source.pointer` into the submitted JSON.
 
 ```json
 {
@@ -69,16 +33,34 @@ For example, sending `"title": null` in `PATCH /articles/42` against `ArticlePat
 }
 ```
 
-Generated body-validation errors omit the optional per-error `"status"` member so application advice
-can override the HTTP response status without rebuilding the error objects (see
-[Overriding the body-validation HTTP status](#overriding-the-body-validation-http-status)).
+A property violation uses `INVALID_FIELD` and “Invalid field value”. When a required
+child is missing from `"section": {}`, the pointer can stop at the nearest supplied
+ancestor, `/data/attributes/section`. For an omitted top-level attribute there may be
+no location to report, so the error has no `source`. A constraint on the resource
+itself produces `INVALID_RESOURCE`, “Invalid resource” and the pointer `/data`.
 
-## Query parameter validation (`@Valid @JsonApiQueryParams`) {#query-parameter-validation}
+The response leaves out rejected values, constraint messages and Spring binding codes.
+Body validation errors also omit `status` so [your advice can change the HTTP status](#overriding-the-body-validation-http-status)
+without rewriting the errors.
 
-Adding `@Valid` to a `@JsonApiQueryParams` parameter validates the constructed query DTO with Spring
-MVC's validator. Violations on a supplied parameter (or an element of a repeated
-`List<@NotBlank String>` parameter) produce HTTP **`400 Bad Request`** with `source.parameter`
-identifying the exact query parameter:
+### Validate only supplied changes {#validating-patchpresence-members}
+
+`PatchPresenceValueExtractor` skips omitted fields and passes supplied values,
+including null, to Jakarta Validation. Boot registers it even for a custom
+`LocalValidatorFactoryBean`. For [standalone MVC](getting-started.md#standalone-webmvc),
+register it in `getValidator()`.
+
+- To prevent clearing the author, use `PatchPresence<@NotNull ResourceIdentifier>`.
+- To validate a supplied section, use `PatchPresence<@Valid Section>`. If the section
+  replaces the whole object, its required children still have to be present.
+- To require at least one change, put a class-level constraint on the PATCH record
+  and inspect the wrappers directly.
+
+## Point to a query parameter {#query-parameter-validation}
+
+Try `GET /articles?page%5Bsize%5D=0`. The [search record](queries-and-representation.md#filtering-numbered-pagination-and-sort)
+requires at least one item per page. With `@Valid @JsonApiQueryParams`, MVC validates
+the record after construction and returns `400 Bad Request` with the decoded name.
 
 ```json
 {
@@ -95,10 +77,127 @@ identifying the exact query parameter:
 }
 ```
 
+A violation on an element of `List<@NotBlank String>` also identifies the supplied key.
 Violations on missing parameters (such as `@NotNull` when `page[number]` was omitted) and
 class-level query constraints omit `source`. For non-record POJO query DTOs, compile with
 `-parameters` and use matching constructor parameter and property names so field violations map back
 to their `@BindParam` keys.
+
+## Standard MVC and status errors {#standard-mvc-and-status-errors}
+
+If your service uses UUIDs, replace the string-based GET in
+[the controller](getting-started.md#create-an-article). Import `java.util.UUID`,
+`org.springframework.http.HttpStatus` and `org.springframework.web.server.ResponseStatusException`.
+
+```java
+@GetMapping("/{id}")
+public Article get(@PathVariable("id") UUID id) {
+    return articleService.findByUuid(id)
+        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+}
+```
+
+A malformed UUID fails before the controller runs with `400 INVALID_ARGUMENT`.
+A valid UUID that the service cannot find reaches the handler and yields `404 Not Found`.
+Unsupported server-side conversions return `500 Internal Server Error`.
+
+Exceptions using `ResponseStatusException`, `ErrorResponse` or `@ResponseStatus` retain their
+HTTP error status and applicable headers. The default JSON:API response omits exception messages
+and details.
+
+Application exception handlers take precedence. When `spring.mvc.problemdetails.enabled=true`
+and Boot’s Problem Details advice handles an exception first, MVC can return
+`application/problem+json` even when `Accept` lists only `application/vnd.api+json`.
+A rejected client-generated ID retains HTTP 403 in that representation.
+
+Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
+messages or source pointers.
+
+## Application and domain errors (`JsonApiErrorResponse`) {#application-and-domain-errors}
+
+An unknown article and an unknown person can both give a 404. To help the client
+tell them apart, give the missing article its own code. Here `ArticleService`
+throws your application's `ArticleNotFoundException`.
+
+```java
+import com.kazforge.jsonapi.core.model.ErrorObject;
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice(assignableTypes = ArticleController.class)
+public class ArticleErrorAdvice {
+    @ExceptionHandler(ArticleNotFoundException.class)
+    public ResponseEntity<JsonApiErrorResponse> handleNotFound() {
+        ErrorObject error = ErrorObject.builder()
+            .status("404")
+            .code("ARTICLE_NOT_FOUND")
+            .title("Article not found")
+            .build();
+        return ResponseEntity.status(404)
+            .body(JsonApiErrorResponse.of(error));
+    }
+}
+```
+
+Spring sets the HTTP status and headers. `JsonApiErrorHttpMessageConverter` writes
+each `ErrorObject` as supplied, including its `status`. You can also use
+`@ResponseStatus` and return `JsonApiErrorResponse` directly from a controller or advice.
+
+Pass a list to `JsonApiErrorResponse.of` for several errors. Add document members with
+`withMeta`, `withLinks` or `withJsonApi`. The converter checks the original resource
+or relationship handler for `@JsonApiEndpoint`, so the advice needs no marker
+and ordinary MVC handlers keep their usual behavior.
+
+## Overriding the body-validation HTTP status {#overriding-the-body-validation-http-status}
+
+Prefer `422 Unprocessable Content` for an invalid body? Spring runs your exception
+handlers before `JsonApiProtocolExceptionResolver`. Reuse the field errors and
+pointers with `JsonApiErrorResponse.fromValidation`.
+
+```java
+import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+@RestControllerAdvice(assignableTypes = ArticleController.class)
+public class ValidationAdvice {
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<JsonApiErrorResponse> handleInvalidBody(
+            HttpServletRequest request,
+            MethodArgumentNotValidException failure)
+            throws MethodArgumentNotValidException {
+        JsonApiErrorResponse errors = JsonApiErrorResponse.fromValidation(request, failure)
+            .orElseThrow(() -> failure);
+        return ResponseEntity.status(422).body(errors);
+    }
+}
+```
+
+`fromValidation` returns a non-empty `Optional` only when `failure` targets the create or typed
+PATCH DTO instance bound in the current dispatch. Re-throwing `failure` when `fromValidation`
+returns empty delegates unrelated validation failures to the remaining exception-resolver chain.
+
+## Spring Security failures before MVC {#spring-security-failures}
+
+When Spring Security rejects a request before MVC dispatch, the JSON:API MVC exception resolver
+never sees it. In your existing [Spring Security handler](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter),
+use the [`JsonApiDocumentResponseWriter` bean](configuration.md#advanced-document-responses)
+to write the error document before the response is committed.
+
+Your handler chooses the HTTP status, sets any required scheme-specific headers and decides
+whether [JSON:API is acceptable](https://jsonapi.org/format/1.1/#content-negotiation-servers).
+The writer does not negotiate `Accept`.
+
+```java
+var forbidden = JsonApiDocument.withError(ErrorObject.builder()
+    .status("403").code("FORBIDDEN").title("Forbidden").build());
+writer.write(forbidden, HttpStatus.FORBIDDEN.value(), response);
+```
 
 ## Default protocol error reference {#default-protocol-error-reference}
 
@@ -129,19 +228,22 @@ to their `@BindParam` keys.
 
 ### Representation selection on mutations
 
-Spring performs native handler matching and media negotiation, then parses the query and validates
-the selection before binding arguments or invoking the mutation. A selection failure takes precedence
-over errors in the body. Application exception handlers keep their usual priority.
+After handler matching and media negotiation, Spring parses the query and checks
+the selection before binding arguments or calling your POST or PATCH handler.
+If both the selection and the body are invalid, the selection error wins.
+Application exception handlers keep their usual priority.
 
-The pre-mutation check uses the declared response resource type, including inherited generic
-arguments. It supports a single resource, a homogeneous typed iterable, a `JsonApiResponse`
-wrapping either, or a `JsonApiNullableResponse` wrapping one resource, optionally inside
-`ResponseEntity`. The declared mapping must match the mapping used by the writer. Raw and unresolved
-types, wildcards, dynamic or heterogeneous mappings, arrays, async returns, and additional envelope
-layers are outside this typed contract. A selected mutation with an unsupported declaration returns
-a configuration error. A typed handler that sometimes sends HTTP 204 still uses its declared
-schema. Explicit error responses, raw documents, and handlers that write directly to the servlet
-response own their selection policy.
+The declared response tells Spring which fields and relationships it can check.
+
+- Use a single resource or an iterable of one resource type. You can wrap either
+  in `JsonApiResponse`, or one optional resource in `JsonApiNullableResponse`.
+  All of these can sit inside `ResponseEntity`. Spring resolves inherited generic
+  arguments and checks the declared type even if the handler sometimes returns 204.
+- Match the declared mapping to the one the writer uses. A selection with raw or
+  unresolved types, wildcards, dynamic or heterogeneous mappings, arrays, async
+  returns or extra envelope layers produces a configuration error.
+- Decide how to handle selection yourself for explicit error responses, raw
+  documents and handlers that write directly to the servlet response.
 
 An omitted include and `include=` both allow the mutation when supplied alone. A typed document
 omits `included` for the former and writes an empty array for the latter. A present empty fieldset
@@ -153,113 +255,4 @@ Pass the same configured runtime to the request-context interceptor and resource
 does this through its `JsonApi` bean. Use that bean in a replacement converter as well. A runtime
 used for selected resource mutations must implement Core's `JsonApiResources.validateRepresentation`.
 
-## Standard MVC and status errors {#standard-mvc-and-status-errors}
-
-Spring converts controller arguments before invoking the controller. On an `@JsonApiEndpoint`,
-an invalid [UUID path variable](getting-started.md#implement-a-first-controller) returns
-`400 Bad Request` with `INVALID_ARGUMENT` by default. Unsupported server-side conversions
-return `500 Internal Server Error`.
-
-Exceptions using `ResponseStatusException`, `ErrorResponse` or `@ResponseStatus` retain their
-HTTP error status and applicable headers. The default JSON:API response omits exception messages
-and details.
-
-Application exception handlers take precedence. With `spring.mvc.problemdetails.enabled=true`,
-If Spring Boot's Problem Details advice handles an exception first, Spring MVC can return
-`application/problem+json` even when `Accept` lists only `application/vnd.api+json`.
-A rejected client-generated ID retains HTTP 403 in that representation.
-
-Use [`JsonApiErrorResponse`](#application-and-domain-errors) when you need custom error codes,
-messages or source pointers.
-
-## Spring Security failures before MVC {#spring-security-failures}
-
-When Spring Security rejects a request before MVC dispatch, the JSON:API MVC exception resolver
-never sees it. In your existing [Spring Security handler](https://docs.spring.io/spring-security/reference/servlet/architecture.html#servlet-exceptiontranslationfilter),
-use the [`JsonApiDocumentResponseWriter` bean](configuration.md#advanced-document-responses)
-to write the error document before the response is committed.
-
-Your handler chooses the HTTP status, sets any required scheme-specific headers and decides
-whether [JSON:API is acceptable](https://jsonapi.org/format/1.1/#content-negotiation-servers).
-The writer does not negotiate `Accept`.
-
-```java
-var forbidden = JsonApiDocument.withError(ErrorObject.builder()
-    .status("403").code("FORBIDDEN").title("Forbidden").build());
-writer.write(forbidden, HttpStatus.FORBIDDEN.value(), response);
-```
-
-## Application and domain errors (`JsonApiErrorResponse`) {#application-and-domain-errors}
-
-Controllers and `@RestControllerAdvice` can return `ResponseEntity<JsonApiErrorResponse>` (or a
-`@ResponseStatus`-annotated method returning `JsonApiErrorResponse`) containing Core `ErrorObject`
-instances:
-
-```java
-import com.kazforge.jsonapi.core.model.ErrorObject;
-import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-@RestControllerAdvice(assignableTypes = ArticleController.class)
-public class ArticleErrorAdvice {
-    @ExceptionHandler(ArticleNotFoundException.class)
-    public ResponseEntity<JsonApiErrorResponse> handleNotFound() {
-        ErrorObject error = ErrorObject.builder()
-            .status("404")
-            .code("ARTICLE_NOT_FOUND")
-            .title("Article not found")
-            .build();
-        return ResponseEntity.status(404)
-            .body(JsonApiErrorResponse.of(error));
-    }
-}
-```
-
-Here `ArticleNotFoundException` is an illustrative application exception thrown by `ArticleService`.
-
-- Use `JsonApiErrorResponse.of(error)` or `JsonApiErrorResponse.of(List.of(...))`, and chain
-  `.withMeta(...)`, `.withLinks(...)`, or `.withJsonApi(...)` when top-level document envelope
-  members are needed.
-- Spring owns the HTTP status and response headers. `JsonApiErrorHttpMessageConverter` serializes
-  the supplied `ErrorObject` values as-is without inferring or rewriting `error.status`.
-- `JsonApiErrorHttpMessageConverter` checks whether the originally matched handler is annotated with
-  `@JsonApiEndpoint` (covering both resource and relationship endpoints, even when the advice class
-  itself is not annotated with `@JsonApiEndpoint`), and leaves ordinary MVC endpoints alone.
-
-## Overriding the body-validation HTTP status {#overriding-the-body-validation-http-status}
-
-Because `JsonApiProtocolExceptionResolver` is ordered **after** Spring's
-`ExceptionHandlerExceptionResolver`, an application `@RestControllerAdvice` can intercept
-`MethodArgumentNotValidException` and call `JsonApiErrorResponse.fromValidation(request, failure)`
-to reuse the same safe, source-attributed error objects with a custom status such as
-`422 Unprocessable Content`:
-
-```java
-import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorResponse;
-import jakarta.servlet.http.HttpServletRequest;
-import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.MethodArgumentNotValidException;
-import org.springframework.web.bind.annotation.ExceptionHandler;
-import org.springframework.web.bind.annotation.RestControllerAdvice;
-
-@RestControllerAdvice(assignableTypes = ArticleController.class)
-public class ValidationAdvice {
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<JsonApiErrorResponse> handleInvalidBody(
-            HttpServletRequest request,
-            MethodArgumentNotValidException failure)
-            throws MethodArgumentNotValidException {
-        JsonApiErrorResponse errors = JsonApiErrorResponse.fromValidation(request, failure)
-            .orElseThrow(() -> failure);
-        return ResponseEntity.status(422).body(errors);
-    }
-}
-```
-
-`fromValidation` returns a non-empty `Optional` only when `failure` targets the create or typed
-PATCH DTO instance bound in the current dispatch. Re-throwing `failure` when `fromValidation`
-returns empty delegates unrelated validation failures to the remaining exception-resolver chain.
-
-**Next:** [Customize the runtime and MVC configuration](configuration.md).
+[Customize the runtime and MVC configuration](configuration.md).

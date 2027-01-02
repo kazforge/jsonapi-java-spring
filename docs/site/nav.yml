@@ -1,8 +1,8 @@
 - Overview: index.md
 - Getting started: getting-started.md
 - Resources and PATCH: resources-and-patch.md
-- Queries and representation: queries-and-representation.md
 - Relationship linkage: relationships.md
+- Queries and representation: queries-and-representation.md
 - Validation and errors: validation-and-errors.md
 - Configuration: configuration.md
 - OpenAPI with Springdoc: springdoc.md

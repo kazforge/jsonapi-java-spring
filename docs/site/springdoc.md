@@ -5,6 +5,9 @@ description: "Generate OpenAPI 3.1 schemas for JSON:API endpoints in Spring Boot
 
 # OpenAPI with Springdoc {#springdoc}
 
+How will an API client see your `Article` return type? OpenAPI should show a
+document with `data` and `attributes`, even though the method returns a Java record.
+
 Add the Springdoc module alongside the [Boot starter](getting-started.md#configure-the-application)
 at the same version. It includes Springdoc's WebMVC API. Use Boot's BOM to manage dependencies.
 
@@ -28,15 +31,18 @@ at the same version. It includes Springdoc's WebMVC API. Use Boot's BOM to manag
 
 <!-- x-release-please-end -->
 
-Start the [article controller](getting-started.md#implement-a-first-controller) and inspect
-`/v3/api-docs`. Follow the schema's `$ref` into `components.schemas` to see the response document.
+Run the version of the [article controller](getting-started.md#create-an-article) that maps `GET /articles/{id}`. Inspect the response schema at `/v3/api-docs`.
 
 ```bash
 curl -fsS http://localhost:8080/v3/api-docs |
   jq '.paths["/articles/{id}"].get.responses["200"].content["application/vnd.api+json"].schema'
 ```
 
-For Swagger UI on Boot 4.2.1, use Springdoc 3.3.0 for both the WebMVC API and
+Follow `#/components/schemas/JsonApi.Article.ResponseDocument` in the same document
+to see how the response wraps the article.
+
+For Swagger UI, align the Springdoc versions. For example, on Boot 4.2.1 you can use
+Springdoc 3.3.0 for both the WebMVC API and
 `org.springdoc:springdoc-openapi-starter-webmvc-ui`. Open `/swagger-ui/index.html`.
 
 ## Generated schemas {#operation-schemas}
@@ -51,9 +57,13 @@ the active validation groups and distinguish omitted PATCH fields from explicit 
 Generated typed PATCH schemas list only attributes and relationship linkage Core can bind.
 A nested `PatchPresence<T>` field is optional and uses the schema of `T` for supplied values.
 
+### Validation constraints
+
 String `@Size` counts UTF-16 units in Java. The schema counts code points, so it halves
 the minimum (rounding up) and keeps the maximum. These bounds are approximate.
 Only simple ASCII literals and character classes are inferred from `@Pattern`.
+
+### Query parameters
 
 [Typed queries](queries-and-representation.md#typed-query-parameter-binding) use the
 `@BindParam` names on your `@JsonApiQueryParams` constructor. Lists use repeated keys.
@@ -64,6 +74,9 @@ For responses Core can describe, Springdoc documents sparse fieldsets such as
 the runtime permits a visible relationship. Collection handlers that receive
 `JsonApiRequestContext` or a query DTO with `JsonApiQuery` also expose `sort`.
 These parameters use comma-separated values. Use `@Parameter` to document allowed values.
+A sparse fieldset can omit attributes that the full response schema marks as required.
+
+### Hidden fields and response statuses
 
 `@Schema(hidden = true)` leaves MVC binding unchanged. PATCH schemas reject hidden
 members along with other undocumented fields.
@@ -83,7 +96,7 @@ For a complete request or an application error, use `@ExampleObject` in the
 
 Put `@Schema` on the `@JsonApiId` property to describe `data.id` and give example values.
 Typed relationships use the target's ID metadata when available. IDs are strings.
-Declare `format = "uuid"` only if your application sends UUIDs in that format.
+For UUIDs, set `@Schema(format = "uuid")` explicitly if that is the format your API sends.
 
 Descriptions and examples can accompany generated schemas. Use an explicit schema for
 custom serializers and Java-specific validation patterns. Use Springdoc’s `OpenApiCustomizer` to

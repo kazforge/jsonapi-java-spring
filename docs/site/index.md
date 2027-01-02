@@ -5,10 +5,39 @@ description: "Choose the Spring Boot starter or standalone WebMVC adapter for JS
 
 # JSON:API 1.1 for Spring WebMVC {#jsonapi-java-spring}
 
-Use `@JsonApiEndpoint` to serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from selected
-Spring MVC controllers or methods. The adapter handles media negotiation, request binding and
-response documents through [jsonapi-java Core](https://jsonapi.kazforge.com/core/1.3.1/).
-Other endpoints keep their usual Spring MVC behavior.
+How do you serve [JSON:API 1.1](https://jsonapi.org/format/1.1/) from a Spring MVC controller?
+Mark it with `@JsonApiEndpoint` and return an article from your handler.
+
+```java
+@GetMapping("/{id}")
+public Article get(@PathVariable("id") String id) {
+    return articleService.findById(id);
+}
+```
+
+The adapter negotiates the media type and uses [Core](https://jsonapi.kazforge.com/core/1.3.1/)
+to write the document. Your other MVC endpoints keep their usual behavior.
+
+## Follow the guide {#follow-the-guide}
+
+[Serve your first article with Spring Boot](getting-started.md), then accept a create request
+that names Ada as the author. If you configure MVC yourself, start with
+[standalone WebMVC](getting-started.md#standalone-webmvc).
+
+| What do you want to do next? | Guide |
+| --- | --- |
+| Change the title without losing the author | [Resources and PATCH](resources-and-patch.md) |
+| Replace the author or add a reviewer | [Relationship linkage](relationships.md) |
+| Filter articles and include the author's name | [Queries and representation](queries-and-representation.md) |
+| Show a client which field to fix | [Validation and errors](validation-and-errors.md) |
+| Use your own runtime or converters | [Configuration](configuration.md) |
+| Describe the endpoints in OpenAPI 3.1 | [OpenAPI with Springdoc](springdoc.md) |
+
+## Application boundaries {#application-boundaries}
+
+You choose the routes, authorize requests, run queries and save changes. For example, the
+adapter can bind an author's ID from a request. Your service checks whether the person exists
+and whether the caller can assign them to the article.
 
 ## Release status {#release-status}
 
@@ -21,8 +50,7 @@ Current release: **[1.2.0][current-release]**.
 <!-- x-release-please-end -->
 
 The starter and adapter are on [Maven Central](https://central.sonatype.com/namespace/com.kazforge)
-and are versioned independently of Core. Before 1.0, minor releases may introduce breaking changes;
-patch releases do not.
+and are versioned independently of Core.
 
 ## Choose an artifact {#choose-an-artifact}
 
@@ -30,8 +58,6 @@ patch releases do not.
 | --- | --- |
 | `jsonapi-java-spring-boot-starter` | **Spring Boot servlet MVC:** the starter includes the matching adapter and configures it with Boot's Jackson 3 mapper. |
 | `jsonapi-java-spring-webmvc` | **Standalone WebMVC:** supply your own `JsonApi` runtime and register the adapter in your MVC configuration. No Boot or Jackson dependency is required by the adapter itself. |
-
-To add OpenAPI 3.1 documentation to a Boot application, see [OpenAPI with Springdoc](springdoc.md).
 
 ## Compatibility {#compatibility}
 
@@ -44,15 +70,3 @@ To add OpenAPI 3.1 documentation to a Boot application, see [OpenAPI with Spring
 | Spring Framework (standalone WebMVC) | **7.0.x** (minimum **7.0.9**) |
 | Verified Core baseline (`jsonapi-java-*`) | **1.3.1** (included transitively) |
 | Jackson 3 runtime (`jsonapi-java-jackson3`) | `jackson-databind` **3.1.7+** |
-
-## Application boundaries {#application-boundaries}
-
-Your application owns the routes, authorization, persistence and query execution. You decide
-which relationships clients may include and load the related resources they can see.
-
-## Follow the guide {#follow-the-guide}
-
-Start with [Getting started](getting-started.md) to create and read an article. Then add
-[collections and partial updates](resources-and-patch.md), [queries and compound documents](queries-and-representation.md),
-or [relationship linkage](relationships.md). For reference, see [Validation and errors](validation-and-errors.md)
-and [Configuration](configuration.md).
