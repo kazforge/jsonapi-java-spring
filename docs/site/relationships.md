@@ -3,55 +3,31 @@ title: "Relationship linkage"
 description: "Distinguish nullable related-resource responses from JSON:API to-one and to-many relationship-linkage endpoints with PrimaryDataContext.RELATIONSHIP."
 ---
 
-# Implement to-one and to-many relationship-linkage endpoints {#relationship-linkage}
+# Change an author or manage reviewers {#relationship-linkage}
 
-On a relationship-linkage endpoint, primary `data` identifies the related resources. On a
-related-resource endpoint, `data` contains the resources themselves.
+Do you need Ada’s name, or just her ID? Pick the URL by what you want in `data`.
 
-## Endpoint roles: resource vs. relationship linkage {#endpoint-roles}
+## Choose the endpoint {#endpoint-roles}
 
-| URL pattern | `@JsonApiEndpoint` role | Primary `data` | Handled by |
-| --- | --- | --- | --- |
-| `/articles/{id}` | `PrimaryDataContext.RESOURCE` (default) | `Article` resource object | `JsonApiResourceHttpMessageConverter` |
-| `/articles/{id}/author` | `PrimaryDataContext.RESOURCE` (default) | Related `Person` resource object, or explicit `null` via `JsonApiNullableResponse<Person>` | `JsonApiResourceHttpMessageConverter` |
-| `/articles/{id}/relationships/author` | `PrimaryDataContext.RELATIONSHIP` | `ResourceIdentifier` linkage (`people` / `7`) or `null` | `JsonApiRelationshipHttpMessageConverter` |
+| Request | What the client receives | Endpoint role |
+| --- | --- | --- |
+| `GET /articles/42` | The article with Ada's ID under `relationships.author.data` | `RESOURCE` |
+| `GET /articles/42/author` | Ada's person record, including her name | `RESOURCE` |
+| `GET /articles/42/relationships/author` | Just `{"type":"people","id":"7"}` | `RELATIONSHIP` |
 
-Annotate relationship-linkage controllers or handler methods with
-`@JsonApiEndpoint(primaryDataContext = PrimaryDataContext.RELATIONSHIP)`. A method-level
-`@JsonApiEndpoint` replaces any class-level `@JsonApiEndpoint` metadata, including its
-`primaryDataContext` default.
+## What if there is no author? {#nullable-related-resources}
 
-## Related resources with an absent value {#nullable-related-resources}
+Both author URLs can return `{"data":null}`. For the person record, use
+[the optional author handler](resources-and-patch.md#nullable-single-resources)
+with the default `RESOURCE` role. For the identifier (the *linkage*), switch
+to `RELATIONSHIP`. The adapter then uses `JsonApiRelationshipHttpMessageConverter`
+in place of `JsonApiResourceHttpMessageConverter`.
 
-`/articles/{id}/author` is a **resource** endpoint: primary `data` contains the `Person` resource
-itself. Return `JsonApiNullableResponse<Person>` when an existing article may have no author:
+## Replace or clear the author {#to-one-relationship-linkage}
 
-```java
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
-
-@GetMapping("/{id}/author")
-public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
-    return JsonApiNullableResponse.of(articleService.author(id));
-}
-```
-
-For an existing article without an author, this returns `200 OK` with `{"data":null}`. A missing
-article remains an application-owned `404 Not Found`, not absent primary data. Plain Java `null`
-and `204 No Content` remain bodyless responses.
-
-The declared `Person` type still controls mapping, sparse fieldsets, and `include` validation when
-the value is absent; an explicit permitted include produces `"included":[]`. Attach top-level
-`meta`, `links`, or `jsonapi` with the wrapper's `withMeta`, `withLinks`, and `withJsonApi` methods.
-See [Resources and PATCH](resources-and-patch.md#nullable-single-resources) for the response-shape
-comparison.
-
-## To-one relationship linkage (`/articles/{id}/relationships/author`) {#to-one-relationship-linkage}
-
-Use `JsonApiToOneRelationship`
-(`com.kazforge.jsonapi.spring.webmvc.document.JsonApiToOneRelationship`) for to-one `PATCH` request
-bodies and for `GET` responses that may be empty (`{"data":null}`). A to-one `GET` handler whose
-relationship is always non-empty may also return `ResourceIdentifier`
-(`com.kazforge.jsonapi.core.model.ResourceIdentifier`) directly.
+Use `JsonApiToOneRelationship` for the PATCH body and for a GET that can return
+`{"data":null}`. If every article has an author, the GET can return
+`ResourceIdentifier` directly.
 
 ```java
 import com.kazforge.jsonapi.core.validation.PrimaryDataContext;
@@ -90,7 +66,9 @@ public class AuthorRelationshipController {
 }
 ```
 
-To set the author, send its identifier:
+To assign Ada, send her ID. The URL identifies the article and the body identifies
+the person. [`@JsonApiPatchTarget`](resources-and-patch.md#declare-trusted-route-identity)
+applies only to resource PATCH requests and has no effect here.
 
 ```http
 PATCH /articles/42/relationships/author
@@ -103,7 +81,7 @@ To clear the author, send `{"data":null}`. The wrapper is present and `author.id
 `null`; an empty HTTP body instead fails with `400 Bad Request`. On `GET`,
 `new JsonApiToOneRelationship(null)` writes `{"data":null}`, while Java `null` returns no body.
 
-## To-many relationship linkage (`/articles/{id}/relationships/reviewers`) {#to-many-relationship-linkage}
+## Add and remove reviewers {#to-many-relationship-linkage}
 
 Use `List<ResourceIdentifier>` for both `GET` responses and `PATCH`, `POST`, and `DELETE` request
 bodies. The HTTP method determines the operation:
@@ -183,20 +161,17 @@ An empty to-many `GET` returns `200 OK` with `{"data":[]}`. Mutation handlers ma
 
 ## Validation and `include` behavior on linkage endpoints {#linkage-validation-and-include-behavior}
 
-- **Identifier validation (`400 Bad Request`):** Core preserves identifier `id`, supported `lid`,
-  and per-identifier `meta`, and rejects missing `data`, invalid identifiers, duplicate identifiers
-  in to-many arrays, cardinality mismatches (such as an array sent to a to-one handler or `null`
-  sent to a to-many handler), and resource-only members (`attributes`, `relationships`, `links`) on
-  primary identifiers.
-- **Handler signature checks (`500 Internal Server Error`):** Unsupported method/target combinations
-  (such as `POST` or `DELETE` with `JsonApiToOneRelationship`, `PUT`, raw `List`, or
-  `@RequestBody ResourceIdentifier` on `PATCH`) fail closed as server configuration errors.
-- **No included resources on conventional linkage binding (`400 Bad Request`):**
-  `JsonApiRelationshipHttpMessageConverter` reads and writes minimal identifier documents only and
-  cannot hydrate related DTOs. Conventional POST, PATCH, and DELETE reject a nonempty `include`
-  before handler invocation, including optional-body requests and HTTP 204 responses. The error is
-  `DISALLOWED_INCLUDE_PATH` with `include` as `source.parameter`. Omission and `include=` both
-  allow linkage mutations.
+Core preserves `id`, supported `lid` values and each identifier's `meta`.
+If a request fails, check the following.
+
+| HTTP status | What to check |
+| --- | --- |
+| 400 | Supply `data` with a valid identifier or null for one author, or an array of distinct identifiers for reviewers. Leave `attributes`, `relationships` and `links` off the identifiers. |
+| 400 | For the linkage handlers above, omit `include` or send `include=`. On POST, PATCH or DELETE, a nonempty `include` triggers `DISALLOWED_INCLUDE_PATH` with `source.parameter` set to `include` before the handler runs, even with an optional body or a 204 response. |
+| 500 | Check the handler signature. The adapter rejects PUT, raw `List`, POST or DELETE with `JsonApiToOneRelationship`, and PATCH with `@RequestBody ResourceIdentifier`. |
+
+For example, a `void` handler that writes directly to `HttpServletResponse` and binds
+no linkage request body can decide which includes to allow.
 
 ## Return linkage with links and metadata
 
@@ -214,4 +189,4 @@ var context = ValidationContext.defaults()
 writer.write(document, context, 200, response);
 ```
 
-**Next:** [Validate requests and return domain errors](validation-and-errors.md).
+To show Ada’s name alongside each article, [include the author in a collection](queries-and-representation.md#include-related-resources).

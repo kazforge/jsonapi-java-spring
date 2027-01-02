@@ -3,18 +3,27 @@ title: "Queries and representation"
 description: "Bind typed filter and pagination DTOs with @JsonApiQueryParams, configure IncludePolicy for compound documents, and apply sparse fieldsets."
 ---
 
-# Bind typed query parameters and configure compound documents {#queries-and-representation}
+# Find articles and choose the response fields {#queries-and-representation}
 
-## Typed query parameter binding (`@JsonApiQueryParams`) {#typed-query-parameter-binding}
+This request fetches the second page of published articles, sorted by title from Z to A.
+The minus sign in `sort=-title` sets the descending order.
 
-On an `@JsonApiEndpoint` handler, use `@JsonApiQueryParams` to bind the URL query string to a
-record or single-public-constructor class. Form and body parameters are excluded. Use Spring's
-`@BindParam` for exact parameter names, including brackets, and `@Valid` to validate the result.
+```http
+GET /articles?filter%5Bstatus%5D=PUBLISHED&page%5Bnumber%5D=2&page%5Bsize%5D=20&sort=-title
+Accept: application/vnd.api+json
+```
+
+The URL encodes `[` and `]` as `%5B` and `%5D`. The adapter parses the query string. Your service chooses which articles match.
+To [include Ada’s name](#include-related-resources), you can also tell Core which
+related resources the client may request.
+
+## Bind the query to a record {#typed-query-parameter-binding}
+
+Replace the [collection handler](resources-and-patch.md#collections-and-bodyless-responses)
+with `search`. Use `@BindParam` for the exact names in the URL. The resolver ignores
+form and body parameters.
 
 ### Filtering, numbered pagination, and sort {#filtering-numbered-pagination-and-sort}
-
-Replace the [`GET /articles` collection handler](resources-and-patch.md#collections-and-bodyless-responses)
-with `search` below to accept filters and page numbers on that same route.
 
 ```java
 import com.kazforge.jsonapi.query.JsonApiQuery;
@@ -42,22 +51,11 @@ public List<Article> search(@Valid @JsonApiQueryParams ArticleQuery query) {
 }
 ```
 
-For this request:
+For the request above, `query.status()` is `Status.PUBLISHED`, `query.number()` is `2`
+and `query.size()` is `20`. The optional `JsonApiQuery` component gives you the rest.
 
-```http
-GET /articles?filter[status]=PUBLISHED&page[number]=2&page[size]=20&sort=-title
-Accept: application/vnd.api+json
-```
-
-- `query.status()` binds to `Status.PUBLISHED`, `query.number()` to `2`, and `query.size()` to `20`.
-- The optional, unannotated `JsonApiQuery` component (`query.requested()`) receives the parsed query:
-  - `query.requested().sort()` exposes the ordered `List<SortField>` (here
-    `SortField.descending("title")`).
-  - `query.requested().selection()` exposes the requested `RepresentationSelection`
-    (`includePaths()` and `fieldsets()`).
-- Your application service executes the query and may return `JsonApiResponse<List<Article>>` to
-  attach pagination `links` and `meta`, or `JsonApiNullableResponse<T>` for one optional resource
-  (see [Resources and PATCH](resources-and-patch.md#top-level-metadata-and-links)).
+- `query.requested().sort()` contains one entry, `SortField.descending("title")`.
+- `query.requested().selection()` gives you the requested `includePaths()` and `fieldsets()`.
 
 Choose defaults in your service (for example, page 1 and size 20). Map allowed sort fields
 to your database query and use a stable tie-breaker. If you use Spring Data, convert the
@@ -100,7 +98,7 @@ public List<Article> feed(@Valid @JsonApiQueryParams ArticleFeedQuery query) {
 ```
 
 ```http
-GET /articles/feed?filter[status]=DRAFT&filter[status]=PUBLISHED&page[after]=art-42
+GET /articles/feed?filter%5Bstatus%5D=DRAFT&filter%5Bstatus%5D=PUBLISHED&page%5Bafter%5D=art-42
 Accept: application/vnd.api+json
 ```
 
@@ -109,25 +107,22 @@ Accept: application/vnd.api+json
 
 ### Constructor and conversion rules {#constructor-and-conversion-rules}
 
-- **Target type:** Use a Java `record` (bound via its canonical constructor) or a class with **one**
-  public constructor. No setters or nested property paths are bound; dots and brackets in
-  `@BindParam` are literal parameter names.
-- **Declared inputs:** Every constructor parameter must carry `@BindParam("<name>")` (for
-  `filter[...]`, `page[...]`, or custom opaque parameters), except at most one unannotated
-  `JsonApiQuery` parameter. Do not declare `include`, `sort`, `fields`, or `fields[...]` with
-  `@BindParam`; read those from `JsonApiQuery`.
-- **Supported value types:** Use boxed simple reference types convertible by Spring MVC's
-  `ConversionService` (such as `String`, `Integer`, `Long`, `Boolean`, `UUID`, or an `enum`—never
-  primitives like `int` or `Class`), or `List<T>` of a concrete simple reference type.
-- **Missing and empty values:** Missing scalars bind to `null`; missing `List<T>` parameters bind to
-  `List.of()`. Explicit empty strings (`?page[after]=`) bind to `""` for `String` parameters, while
-  non-`String` types must convert to a non-null result.
-- **Protocol errors (`400 Bad Request`):**
-  - Sending multiple occurrences for a scalar parameter fails with `INVALID_PARAMETER_CARDINALITY`.
-  - Sending an opaque query parameter not declared on the DTO fails with
-    `UNSUPPORTED_QUERY_PARAMETER`.
-  - Conversion failures and `@Valid` violations fail with `INVALID_QUERY_PARAMETER` (see
-    [Validation and errors](validation-and-errors.md#query-parameter-validation)).
+Use a record or a class with one public constructor. The resolver calls the canonical
+record constructor or the class constructor. Dots and brackets in `@BindParam` are
+literal characters. The resolver never follows nested paths or calls setters.
+
+| Constructor argument | How to declare it |
+| --- | --- |
+| One filter, page value or custom parameter | Use `@BindParam` and a simple reference type that MVC's `ConversionService` can convert, such as `String`, `Integer`, `Long`, `Boolean`, `UUID` or an enum. Primitives and `Class` are unsupported. |
+| Repeated key | Use `@BindParam` and `List<T>` with a concrete simple element type. |
+| `include`, `sort`, `fields` or `fields[TYPE]` | Read these from one optional, unannotated `JsonApiQuery` argument. These names are reserved and cannot use `@BindParam`. |
+
+A missing scalar becomes `null` and a missing list becomes `List.of()`.
+Sending `page[after]=` supplies the empty string. For other types the conversion
+must produce a non-null value.
+
+Repeating a scalar, sending an undeclared parameter or supplying an invalid value
+returns [400 Bad Request](validation-and-errors.md#default-protocol-error-reference).
 
 When an endpoint needs custom query binding rules, accept `JsonApiRequestContext` directly as a
 handler parameter (see [Configuration](configuration.md#inspecting-request-context-directly)).
@@ -178,7 +173,7 @@ curl -H 'Accept: application/vnd.api+json' \
 
 The `search` handler above can read the selection from `query.requested().selection()`.
 Your service decides which articles the caller may see and loads the author data it can disclose.
-Suppose it returns article 42, titled “News”, with `new Person("7", "Ada")` as its author.
+Suppose only [the original article](getting-started.md#implement-a-first-controller) matches.
 
 Spring passes the request's `RepresentationSelection` and the returned articles to Core.
 Core applies `fields[articles]=title,author` to each article and writes the author requested
@@ -189,7 +184,7 @@ by `include=author` in the top-level `included` array:
   "data": [{
     "type": "articles",
     "id": "42",
-    "attributes": {"title": "News"},
+    "attributes": {"title": "Working with JSON:API"},
     "relationships": {"author": {"data": {"type": "people", "id": "7"}}}
   }],
   "included": [{
@@ -200,9 +195,11 @@ by `include=author` in the top-level `included` array:
 }
 ```
 
-The fieldset controls what Core writes. Your service chooses the database projection and fetches
-related values. For a `JsonApiNullableResponse<T>` with no resource, a permitted explicit include
-produces `"included": []`. See JSON:API 1.1 on
+Try changing `fields[articles]=title,author` to `fields[articles]=title`.
+The article loses its author linkage, but `include=author` still puts Ada in
+`included`. Your service chooses the database projection independently.
+
+See JSON:API 1.1 on
 [including related resources](https://jsonapi.org/format/1.1/#fetching-includes) and
 [sparse fieldsets](https://jsonapi.org/format/1.1/#fetching-sparse-fieldsets), and Core's
 [query guide](https://jsonapi.kazforge.com/core/1.3.1/query-and-representation/) and
@@ -224,7 +221,8 @@ A permitted path can still fail when Core writes the response. If the handler re
 identity reference for the requested author, Core cannot write the included person. The response
 is HTTP 500 with `RESPONSE_SERIALIZATION_FAILED`, and a mutation may already have succeeded.
 
-On conventional [relationship linkage](relationships.md) endpoints, a nonempty `include` produces
-HTTP 400 with `DISALLOWED_INCLUDE_PATH` before a `POST`, `PATCH`, or `DELETE` handler runs.
-On a read, the converter checks `include` when it writes a linkage document. A bodyless `GET`
-that returns HTTP 204 skips this check.
+On a relationship GET, the converter checks `include` when it writes the linkage document.
+A `204 No Content` response skips this check. For POST, PATCH and DELETE, see
+[how linkage handlers check `include`](relationships.md#linkage-validation-and-include-behavior).
+
+[See how validation errors point to a field or query parameter](validation-and-errors.md).

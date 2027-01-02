@@ -1,184 +1,134 @@
 ---
 title: "Getting started"
-description: "Install jsonapi-java-spring in Spring Boot or standalone Spring WebMVC and build your first JSON:API controller."
+description: "Build a Spring Boot controller that serves a JSON:API article, then create an article and read it back."
 ---
 
-# Install and create your first JSON:API endpoint {#getting-started}
+# Serve your first article with Spring Boot {#getting-started}
 
-Build a controller that accepts `POST /articles` and serves `GET /articles/{id}`.
-Choose your setup below; both use the same resource records and controller.
+Start with `GET /articles/42`. The controller returns a fixed article so you can
+try the endpoint without a database.
 
-## 1. Set up your application {#configure-the-application}
+## Add the starter {#configure-the-application}
 
-=== "Spring Boot"
+Use a [Java 21+ Spring Boot servlet MVC application](index.md#compatibility) and add
+the starter from Maven Central. If you configure MVC yourself, follow the
+[standalone WebMVC setup](configuration.md#standalone-webmvc) first.
 
-    In a Spring Boot **4.1.x** (minimum **4.1.2**) servlet MVC application, add the starter:
+<!-- x-release-please-start-version -->
 
-    <!-- x-release-please-start-version -->
+=== "Gradle Kotlin DSL"
 
-    === "Gradle Kotlin DSL"
-
-        ```kotlin
-        dependencies {
-            implementation("com.kazforge:jsonapi-java-spring-boot-starter:1.2.0")
-        }
-        ```
-
-    === "Maven"
-
-        ```xml
-        <dependency>
-            <groupId>com.kazforge</groupId>
-            <artifactId>jsonapi-java-spring-boot-starter</artifactId>
-            <version>1.2.0</version>
-        </dependency>
-        ```
-
-    <!-- x-release-please-end -->
-
-    The starter includes WebMVC, validation, and the Core Jackson 3 runtime. It builds
-    `JsonApi` from Boot's `JsonMapper` and installs the endpoint and PATCH validation support.
-    Its default converters go on the server builder only; `RestClient` and `RestTemplate` are
-    unaffected. No `WebMvcConfigurer` is needed. See [Configuration](configuration.md#spring-boot-auto-configuration)
-    if you supply your own converters or runtime.
-
-=== "Standalone WebMVC"
-
-    In a Spring Framework **7.0.x** (minimum **7.0.9**) servlet MVC application, add the adapter:
-
-    <!-- x-release-please-start-version -->
-
-    === "Gradle Kotlin DSL"
-
-        ```kotlin
-        dependencies {
-            implementation("com.kazforge:jsonapi-java-spring-webmvc:1.2.0")
-        }
-        ```
-
-    === "Maven"
-
-        ```xml
-        <dependency>
-            <groupId>com.kazforge</groupId>
-            <artifactId>jsonapi-java-spring-webmvc</artifactId>
-            <version>1.2.0</version>
-        </dependency>
-        ```
-
-    <!-- x-release-please-end -->
-
-    Also add `com.kazforge:jsonapi-java-jackson3:1.3.1` for the
-    [Core runtime](https://jsonapi.kazforge.com/core/1.3.1/getting-started/) used below, and
-    a Jakarta Validation 3.1 provider such as Hibernate Validator for `@Valid`. Hibernate Validator's
-    default message interpolator needs a Jakarta EL implementation. If your servlet container does
-    not provide one, add `org.glassfish.expressly:expressly` at runtime, as the standalone example does.
-
-    Expose `JsonApi` as a bean and register the MVC components:
-
-    ```java
-    import com.kazforge.jsonapi.api.JsonApi;
-    import com.kazforge.jsonapi.jackson3.JsonApiJackson3;
-    import com.kazforge.jsonapi.spring.webmvc.document.JsonApiRelationshipHttpMessageConverter;
-    import com.kazforge.jsonapi.spring.webmvc.document.JsonApiResourceHttpMessageConverter;
-    import com.kazforge.jsonapi.spring.webmvc.error.JsonApiErrorHttpMessageConverter;
-    import com.kazforge.jsonapi.spring.webmvc.error.JsonApiProtocolExceptionResolver;
-    import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationAdvice;
-    import com.kazforge.jsonapi.spring.webmvc.media.JsonApiMediaNegotiationInterceptor;
-    import com.kazforge.jsonapi.spring.webmvc.request.JsonApiQueryParamsArgumentResolver;
-    import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextArgumentResolver;
-    import com.kazforge.jsonapi.spring.webmvc.request.JsonApiRequestContextInterceptor;
-    import com.kazforge.jsonapi.spring.webmvc.validation.PatchPresenceValueExtractor;
-    import java.util.List;
-    import org.springframework.context.annotation.Bean;
-    import org.springframework.context.annotation.Configuration;
-    import org.springframework.http.converter.HttpMessageConverters;
-    import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
-    import org.springframework.web.method.support.HandlerMethodArgumentResolver;
-    import org.springframework.web.servlet.HandlerExceptionResolver;
-    import org.springframework.web.servlet.config.annotation.EnableWebMvc;
-    import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
-    import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
-    import tools.jackson.databind.json.JsonMapper;
-
-    @Configuration(proxyBeanMethods = false)
-    @EnableWebMvc
-    public class JsonApiWebMvcConfig implements WebMvcConfigurer {
-        private final JsonApi runtime;
-
-        public JsonApiWebMvcConfig(JsonApi runtime) {
-            this.runtime = runtime;
-        }
-
-        @Bean
-        public static JsonApi jsonApi() {
-            return JsonApiJackson3.jsonApi(JsonMapper.builder().build());
-        }
-
-        @Bean
-        public JsonApiMediaNegotiationAdvice jsonApiMediaNegotiationAdvice() {
-            return new JsonApiMediaNegotiationAdvice();
-        }
-
-        @Override
-        public void configureMessageConverters(HttpMessageConverters.ServerBuilder builder) {
-            builder.addCustomConverter(new JsonApiErrorHttpMessageConverter(runtime));
-            builder.addCustomConverter(new JsonApiRelationshipHttpMessageConverter(runtime));
-            builder.addCustomConverter(new JsonApiResourceHttpMessageConverter(runtime));
-        }
-
-        @Override
-        public LocalValidatorFactoryBean getValidator() {
-            var validator = new LocalValidatorFactoryBean();
-            validator.setConfigurationInitializer(
-                configuration -> configuration.addValueExtractor(new PatchPresenceValueExtractor()));
-            return validator;
-        }
-
-        @Override
-        public void addInterceptors(InterceptorRegistry registry) {
-            // Negotiate media types before parsing the query.
-            registry.addInterceptor(new JsonApiMediaNegotiationInterceptor());
-            registry.addInterceptor(new JsonApiRequestContextInterceptor(runtime));
-        }
-
-        @Override
-        public void addArgumentResolvers(List<HandlerMethodArgumentResolver> resolvers) {
-            resolvers.add(new JsonApiRequestContextArgumentResolver());
-            resolvers.add(new JsonApiQueryParamsArgumentResolver());
-        }
-
-        @Override
-        public void extendHandlerExceptionResolvers(List<HandlerExceptionResolver> resolvers) {
-            // With standard @EnableWebMvc, application @ExceptionHandler methods run first.
-            resolvers.add(1, new JsonApiProtocolExceptionResolver(runtime));
-        }
+    ```kotlin
+    dependencies {
+        implementation("com.kazforge:jsonapi-java-spring-boot-starter:1.2.0")
     }
     ```
 
-## 2. Define the resource DTOs {#define-the-resource-dtos}
+=== "Maven"
 
-Define `Person`, `Article`, and a separate create request DTO:
+    ```xml
+    <dependency>
+        <groupId>com.kazforge</groupId>
+        <artifactId>jsonapi-java-spring-boot-starter</artifactId>
+        <version>1.2.0</version>
+    </dependency>
+    ```
+
+<!-- x-release-please-end -->
+
+The starter includes WebMVC, validation and Core's Jackson 3 runtime. Boot supplies
+the mapper. You can go straight to the controller without a `WebMvcConfigurer`.
+
+## Define the article and its author {#define-the-resource-dtos}
+
+Put each public type in its own file in the same package as your application class.
+Start with `Person.java`.
+
+```java
+import com.kazforge.jsonapi.annotation.JsonApiAttribute;
+import com.kazforge.jsonapi.annotation.JsonApiId;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
+
+@JsonApiResource(type = "people")
+public record Person(
+    @JsonApiId String id,
+    @JsonApiAttribute String name) {}
+```
+
+In `Article.java`, mark the title as an attribute and the author as a relationship.
 
 ```java
 import com.kazforge.jsonapi.annotation.JsonApiAttribute;
 import com.kazforge.jsonapi.annotation.JsonApiId;
 import com.kazforge.jsonapi.annotation.JsonApiRelationship;
 import com.kazforge.jsonapi.annotation.JsonApiResource;
-import com.kazforge.jsonapi.core.model.ResourceIdentifier;
-import jakarta.validation.constraints.NotBlank;
 import org.jspecify.annotations.Nullable;
-
-@JsonApiResource(type = "people")
-public record Person(
-    @JsonApiId String id,
-    @JsonApiAttribute String name) {}
 
 @JsonApiResource(type = "articles")
 public record Article(
     @JsonApiId String id,
     @JsonApiAttribute String title,
     @JsonApiRelationship @Nullable Person author) {}
+```
+
+## Return an article {#implement-a-first-controller}
+
+```java
+import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+@RestController
+@RequestMapping("/articles")
+@JsonApiEndpoint
+public class ArticleController {
+    @GetMapping("/42")
+    public Article get() {
+        return new Article("42", "Working with JSON:API", new Person("7", "Ada"));
+    }
+}
+```
+
+Start the application and request the article.
+
+```sh
+curl -i -H 'Accept: application/vnd.api+json' http://localhost:8080/articles/42
+```
+
+Look for `200 OK`, `Content-Type: application/vnd.api+json` and `Vary: Accept`.
+
+```json
+{
+  "data": {
+    "type": "articles",
+    "id": "42",
+    "attributes": {"title": "Working with JSON:API"},
+    "relationships": {"author": {"data": {"type": "people", "id": "7"}}}
+  }
+}
+```
+
+Where did Ada's name go? By default, the article identifies its author by type and ID.
+You can [include Ada's details](queries-and-representation.md#include-related-resources)
+in the same response.
+
+Leave `consumes` and `produces` off these mappings. Spring checks them before the adapter
+can apply the JSON:API `ext` and `profile` rules and return
+`415 Unsupported Media Type` or `406 Not Acceptable`.
+
+## Create an article and read it back {#create-an-article}
+
+The client sends a title and an optional author identifier. Give that input its own
+record so your service can assign the article ID.
+
+```java
+import com.kazforge.jsonapi.annotation.JsonApiAttribute;
+import com.kazforge.jsonapi.annotation.JsonApiRelationship;
+import com.kazforge.jsonapi.annotation.JsonApiResource;
+import com.kazforge.jsonapi.core.model.ResourceIdentifier;
+import jakarta.validation.constraints.NotBlank;
+import org.jspecify.annotations.Nullable;
 
 @JsonApiResource(type = "articles")
 public record ArticleCreateRequest(
@@ -186,13 +136,9 @@ public record ArticleCreateRequest(
     @JsonApiRelationship @Nullable ResourceIdentifier author) {}
 ```
 
-The create DTO needs no `@JsonApiId` or `@JsonApiLocalId`. The service assigns the ID and resolves
-the author before returning the resource. See the
-[Core resources guide](https://jsonapi.kazforge.com/core/1.3.1/resources/).
-
-## 3. Implement a first JSON:API controller {#implement-a-first-controller}
-
-Annotate a controller class or individual handler methods with `@JsonApiEndpoint`:
+Replace the fixed controller with this one. From here on, `ArticleService` stands for
+your own application code. Here it resolves the author, saves the new article and
+looks it up by ID. For a working service, see the [reference application](#complete-runnable-examples).
 
 ```java
 import com.kazforge.jsonapi.spring.webmvc.JsonApiEndpoint;
@@ -231,39 +177,6 @@ public class ArticleController {
 }
 ```
 
-Throughout this guide, `ArticleService` (`articleService`) is illustrative application code that
-owns ID allocation, authorization, and persistence. On this resource POST,
-`allowClientGeneratedIds = false` rejects a valid primary `data.id` with `403 Forbidden` before DTO
-construction or Bean Validation. Document shape and resource type are checked first. A related
-resource's `id` is still allowed, and a valid `lid` is accepted but stays unbound when the DTO has
-no local ID property. See the [error response](validation-and-errors.md#default-protocol-error-reference).
-
-Client-generated IDs are allowed by default. A method-level `@JsonApiEndpoint` replaces the
-controller annotation in full, so a bare method annotation restores that default. The policy has
-no effect on PATCH, relationship POST, or response writing. A custom runtime that does not
-implement rejection fails with `500 RESOURCE_BINDING_FAILED`; there is no second binding attempt.
-
-If your service uses UUIDs, let Spring convert the route variable:
-
-```java
-@GetMapping("/{id}")
-public Article get(@PathVariable("id") UUID id) {
-    return articleService.findByUuid(id)
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-}
-```
-
-Import `java.util.UUID`, `org.springframework.http.HttpStatus` and
-`org.springframework.web.server.ResponseStatusException`. By default, a malformed UUID returns a
-JSON:API `400 Bad Request` before the controller runs. In this example, an unknown UUID returns
-`404 Not Found`. See [how application advice can override these responses](validation-and-errors.md#standard-mvc-and-status-errors).
-
-!!! warning "Do not set `consumes` or `produces` on `@JsonApiEndpoint` mappings"
-    Spring evaluates `@RequestMapping(consumes = ..., produces = ...)` conditions during handler
-    matching—before `JsonApiMediaNegotiationInterceptor` runs. Leaving `consumes` and `produces`
-    unset lets the adapter enforce JSON:API 1.1 `ext` and `profile` media-type parameter rules
-    (`415 Unsupported Media Type` and `406 Not Acceptable`).
-
 Send a create request to `POST /articles`:
 
 ```http
@@ -282,59 +195,31 @@ Accept: application/vnd.api+json
 }
 ```
 
-Suppose the service assigns ID `"42"` and resolves author `"7"` (`Ada`). The endpoint
-responds with `201 Created`, `Location: /articles/42`, `Content-Type: application/vnd.api+json`, and
-`Vary: Accept`:
+If the service assigns ID `42` and resolves person `7` to Ada, the response is
+`201 Created` with `Location: /articles/42`, the same document and the same
+`Content-Type` and `Vary` headers as the GET above. Follow that location to read it back.
 
-```json
-{
-  "data": {
-    "type": "articles",
-    "id": "42",
-    "attributes": {
-      "title": "Working with JSON:API"
-    },
-    "relationships": {
-      "author": {
-        "data": {
-          "type": "people",
-          "id": "7"
-        }
-      }
-    }
-  }
-}
-```
+### Who assigns the ID?
 
-Fetching `GET /articles/42` with `Accept: application/vnd.api+json` returns `200 OK` with the same
-JSON:API resource document.
+A resource POST accepts client IDs by default. Here `allowClientGeneratedIds = false`
+rejects a valid primary `data.id` with [403 Forbidden](validation-and-errors.md#default-protocol-error-reference)
+after document shape and type checks, before DTO construction or Bean Validation.
+Ada's ID is still allowed. A valid local ID (`lid`) stays unbound because the
+[create record](https://jsonapi.kazforge.com/core/1.3.1/resources/) has no `@JsonApiLocalId`.
 
-## 4. Serve an optional related resource {#serve-an-optional-related-resource}
+You can mark individual methods with `@JsonApiEndpoint`. A method annotation replaces
+all class settings, so a bare one restores the defaults. The ID option affects only
+resource POST. A custom runtime that cannot enforce rejection fails with
+`500 RESOURCE_BINDING_FAILED` without retrying.
 
-Use `JsonApiNullableResponse<T>` when an existing article may have no author. The declared `T`
-remains the resource type even when the value is `null`:
+## Serve an optional related resource {#serve-an-optional-related-resource}
 
-```java
-import com.kazforge.jsonapi.spring.webmvc.document.JsonApiNullableResponse;
-
-@GetMapping("/{id}/author")
-public JsonApiNullableResponse<Person> getAuthor(@PathVariable("id") String id) {
-    return JsonApiNullableResponse.of(articleService.author(id));
-}
-```
-
-For an article that exists but has no author, the endpoint returns `200 OK` with
-`{"data":null}`. A nonexistent article is an application-owned `404 Not Found`, not an absent
-author. Plain Java `null` or `ResponseEntity.noContent().build()` remains bodyless. Sparse
-fieldsets and `include` are validated against `Person` even when the value is `null`; an explicit
-permitted include produces `"included":[]`.
-
-For envelope members, chain `withMeta`, `withLinks`, or `withJsonApi`. `JsonApiResponse<T>` remains
-for non-null resources and collections.
+What if the article has no author? [Return an optional person](resources-and-patch.md#nullable-single-resources)
+from `GET /articles/42/author` to send `{"data":null}`.
 
 ## Complete runnable examples {#complete-runnable-examples}
 
-- [Reference application](https://github.com/kazforge/jsonapi-java-demo) — a persistent Article/Person API with Spring Boot and PostgreSQL.
+- [Reference application](https://github.com/kazforge/jsonapi-java-demo) — a Spring Boot and PostgreSQL API. Its [sample requests](https://github.com/kazforge/jsonapi-java-demo/blob/main/examples/spring-boot/requests.http) use UUIDs for articles, authors and reviewers.
 
 <!-- x-release-please-start-version -->
 
@@ -343,4 +228,5 @@ for non-null resources and collections.
 
 <!-- x-release-please-end -->
 
-**Next:** [Return a collection and update an article with PATCH](resources-and-patch.md).
+[Update the article with PATCH](resources-and-patch.md#partial-updates-with-patchpresence)
+to change the title and keep Ada as the author.
