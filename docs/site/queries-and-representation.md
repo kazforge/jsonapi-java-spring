@@ -221,8 +221,8 @@ A permitted path can still fail when Core writes the response. If the handler re
 identity reference for the requested author, Core cannot write the included person. The response
 is HTTP 500 with `RESPONSE_SERIALIZATION_FAILED`, and a mutation may already have succeeded.
 
-[Relationship mutations](relationships.md#linkage-validation-and-include-behavior)
-accept only an omitted or empty `include`. On a read, the converter checks `include` when it writes a linkage document. A bodyless `GET`
-that returns HTTP 204 skips this check.
+On a relationship GET, the converter checks `include` when it writes the linkage document.
+A `204 No Content` response skips this check. For POST, PATCH and DELETE, see
+[how linkage handlers check `include`](relationships.md#linkage-validation-and-include-behavior).
 
 [See how validation errors point to a field or query parameter](validation-and-errors.md).

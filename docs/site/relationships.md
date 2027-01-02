@@ -66,9 +66,9 @@ public class AuthorRelationshipController {
 }
 ```
 
-To assign Ada, send her ID. Here the URL identifies the article and the body identifies
-the person. The [resource PATCH check](resources-and-patch.md#declare-trusted-route-identity)
-would compare two different resources, so leave `@JsonApiPatchTarget` off this handler.
+To assign Ada, send her ID. The URL identifies the article and the body identifies
+the person. [`@JsonApiPatchTarget`](resources-and-patch.md#declare-trusted-route-identity)
+applies only to resource PATCH requests and has no effect here.
 
 ```http
 PATCH /articles/42/relationships/author
@@ -167,8 +167,11 @@ If a request fails, check the following.
 | HTTP status | What to check |
 | --- | --- |
 | 400 | Supply `data` with a valid identifier or null for one author, or an array of distinct identifiers for reviewers. Leave `attributes`, `relationships` and `links` off the identifiers. |
-| 400 | Omit `include` or send `include=`. The converter handles identifiers only. A nonempty include on POST, PATCH or DELETE gives `DISALLOWED_INCLUDE_PATH` with `source.parameter` set to `include` before the handler runs, even with an optional body or a 204 return. |
+| 400 | For the linkage handlers above, omit `include` or send `include=`. On POST, PATCH or DELETE, a nonempty `include` triggers `DISALLOWED_INCLUDE_PATH` with `source.parameter` set to `include` before the handler runs, even with an optional body or a 204 response. |
 | 500 | Check the handler signature. The adapter rejects PUT, raw `List`, POST or DELETE with `JsonApiToOneRelationship`, and PATCH with `@RequestBody ResourceIdentifier`. |
+
+If your handler writes its own response and Spring does not bind a linkage request body,
+your application decides which includes to allow.
 
 ## Return linkage with links and metadata
 

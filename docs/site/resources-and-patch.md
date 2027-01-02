@@ -207,6 +207,9 @@ public ResponseEntity<Void> updateWithCommand(@RequestBody PatchCommand<Article>
 }
 ```
 
+The `@NotBlank` constraint on `ArticlePatch` no longer runs. If the client supplies a title,
+`applyChanges` must reject null or blank values before updating the article.
+
 The resource type argument (`Article`) must be a single concrete `@JsonApiResource` class; raw
 `PatchCommand`, wildcards, unresolved type variables, and collection targets fail as configuration
 errors. See the [Core PATCH guide](https://jsonapi.kazforge.com/core/1.3.1/patches/#low-level-commands)
