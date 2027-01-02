@@ -5,9 +5,30 @@ description: "Generate OpenAPI 3.1 schemas for JSON:API endpoints in Spring Boot
 
 # OpenAPI with Springdoc {#springdoc}
 
-Add `jsonapi-java-springdoc` at the same version as the
-[Boot starter](getting-started.md#configure-the-application). The module includes Springdoc's
-WebMVC API. Keep Boot's BOM for dependency management.
+Start with the [fixed article controller](getting-started.md#implement-a-first-controller).
+You can try its GET in Swagger UI without a database or a service.
+
+Alongside the [Boot starter](getting-started.md#configure-the-application), add
+Springdoc's UI starter and the JSON:API integration. This example uses Boot 4.2.1
+with its BOM and Springdoc 3.3.1. The UI starter brings in the WebMVC API.
+
+=== "Gradle Kotlin DSL"
+
+    ```kotlin
+    implementation("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1")
+    ```
+
+=== "Maven"
+
+    ```xml
+    <dependency>
+        <groupId>org.springdoc</groupId>
+        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+        <version>3.3.1</version>
+    </dependency>
+    ```
+
+Use the same version of `jsonapi-java-springdoc` as your JSON:API starter.
 
 <!-- x-release-please-start-version -->
 
@@ -29,43 +50,29 @@ WebMVC API. Keep Boot's BOM for dependency management.
 
 <!-- x-release-please-end -->
 
-To explore the API in Swagger UI, add these dependencies too. This example uses
-Boot 4.2.1 and Springdoc 3.3.1, with the same version for the API and UI.
+Start the application and open [Swagger UI](http://localhost:8080/swagger-ui/index.html).
+Expand **GET /articles/42**, click **Try it out**, then **Execute**.
+Under **Server response**, look for 200 and this response body.
 
-=== "Gradle Kotlin DSL"
+```json
+{
+  "data": {
+    "type": "articles",
+    "id": "42",
+    "attributes": {"title": "Working with JSON:API"},
+    "relationships": {"author": {"data": {"type": "people", "id": "7"}}}
+  }
+}
+```
 
-    ```kotlin
-    implementation("org.springdoc:springdoc-openapi-starter-webmvc-api:3.3.1")
-    runtimeOnly("org.springdoc:springdoc-openapi-starter-webmvc-ui:3.3.1")
-    ```
-
-=== "Maven"
-
-    ```xml
-    <dependency>
-        <groupId>org.springdoc</groupId>
-        <artifactId>springdoc-openapi-starter-webmvc-api</artifactId>
-        <version>3.3.1</version>
-    </dependency>
-    <dependency>
-        <groupId>org.springdoc</groupId>
-        <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-        <version>3.3.1</version>
-        <scope>runtime</scope>
-    </dependency>
-    ```
-
-Run the [article controller](getting-started.md#create-an-article) with the
-`GET /articles/{id}` handler. Open
-[Swagger UI](http://localhost:8080/swagger-ui/index.html), expand that GET and
-find **Responses → 200 → Example Value**. Look under `data.attributes` for the
-title and `data.relationships.author.data` for the author's identifier.
-Switch to **Schema** to see the types behind the example.
+Now open **Schema** under the documented 200 response. Compare the title and
+author with the values above. **Example Value** is a generated illustration.
+**Server response** shows what the controller actually returned.
 
 ## Generated schemas {#operation-schemas}
 
-Save the [OpenAPI 3.1 document](http://localhost:8080/v3/api-docs) so you can
-inspect it with `jq`. The excerpts below show one selected value per line.
+Save the [OpenAPI 3.1 document](http://localhost:8080/v3/api-docs). Run this
+command again after each restart. The `jq` excerpts show one selected value per line.
 
 ```bash
 curl -fsS http://localhost:8080/v3/api-docs -o openapi.json
@@ -73,11 +80,10 @@ curl -fsS http://localhost:8080/v3/api-docs -o openapi.json
 
 ### Follow the article from the response to the title
 
-Start at the JSON:API media type for the 200 response. Follow the document's
-`data` reference to the reusable article schema.
+The GET points to a document. Its `data` property points to a reusable resource.
 
 ```bash
-jq -c '.paths["/articles/{id}"].get.responses["200"].content["application/vnd.api+json"].schema,
+jq -c '.paths["/articles/42"].get.responses["200"].content["application/vnd.api+json"].schema,
        .components.schemas["JsonApi.Article.ResponseDocument"].properties.data' openapi.json
 ```
 
@@ -86,35 +92,112 @@ jq -c '.paths["/articles/{id}"].get.responses["200"].content["application/vnd.ap
 {"$ref":"#/components/schemas/JsonApi.Article.ResponseResource"}
 ```
 
-The article contains the title. Its author linkage identifies a person or
-holds null when the article has no author.
+The title is a string. The author can be absent. When present, the identifier
+names a resource of type `people`.
 
 ```bash
 jq -c '.components.schemas["JsonApi.Article.ResponseResource"].properties |
-       .attributes, .relationships.properties.author.properties.data' openapi.json
+       .attributes.properties.title,
+       (.relationships.properties.author.properties.data | .type, .properties)' openapi.json
 ```
 
 ```text
-{"type":"object","properties":{"title":{"type":"string"}}}
-{"type":["object","null"],"additionalProperties":false,"properties":{"type":{"type":"string","enum":["people"]},"id":{"type":"string"}},"required":["id","type"]}
+{"type":"string"}
+["object","null"]
+{"type":{"type":"string","enum":["people"]},"id":{"type":"string"}}
 ```
+
+### Create an article and change its title
+
+Switch to the [controller with a service](getting-started.md#create-an-article)
+and add the [PATCH handler](resources-and-patch.md#declare-trusted-route-identity).
+Keep `@JsonApiPatchTarget("articles")`. Use a [typed author reference](resources-and-patch.md#typed-relationships)
+in both request records. Import `com.kazforge.jsonapi.mapping.ResourceReference.ById`
+and replace just the last component in each record.
+
+```java
+// ArticleCreateRequest
+@JsonApiRelationship @Nullable ById<Person, String> author
+
+// ArticlePatch
+@JsonApiRelationship PatchPresence<ById<Person, String>> author
+```
+
+Use `ById<Person, String>` in the service's `authorPatch` parameter and both
+switch cases. For either request, resolve a supplied person by `identifier.id()`.
+Restart, refresh `openapi.json` and check the request schemas.
+
+```bash
+jq -c '(.paths["/articles"].post, .paths["/articles/{id}"].patch) |
+       .requestBody.content["application/vnd.api+json"].schema' openapi.json
+```
+
+```text
+{"$ref":"#/components/schemas/JsonApi.ArticleCreateRequest.Create.ServerId.Group-DefaultDocument"}
+{"$ref":"#/components/schemas/JsonApi.ArticlePatch.Patch.Group-DefaultDocument"}
+```
+
+Reload Swagger UI. With Ada available as person `7`, expand **POST /articles**,
+click **Try it out**, select `application/vnd.api+json` and replace the sample
+body with this request. Click **Execute**.
+
+```json
+{
+  "data": {
+    "type": "articles",
+    "attributes": {"title": "Working with JSON:API"},
+    "relationships": {"author": {"data": {"type": "people", "id": "7"}}}
+  }
+}
+```
+
+Copy `data.id` from the 201 response. Under **PATCH /articles/{id}**, click
+**Try it out**. Enter that ID in the path and the body (here `42`), then
+click **Execute**.
+
+```json
+{
+  "data": {
+    "type": "articles",
+    "id": "42",
+    "attributes": {"title": "Revised JSON:API guide"}
+  }
+}
+```
+
+The 200 response has the revised title and still identifies Ada as the author.
+Check which fields are required, what constrains the title and whether you
+can clear the author.
+
+```bash
+jq -c '.components.schemas["JsonApi.ArticlePatch.Patch.Group-DefaultResource"] |
+       .required, .properties.attributes.properties.title,
+       .properties.relationships.properties.author.properties.data.type' openapi.json
+```
+
+```text
+["id","type"]
+{"type":"string","allOf":[{"pattern":"[^\\t-\\r ]"}],"minLength":1}
+["object","null"]
+```
+
+Only `id` and `type` are required on the resource. A supplied title must be
+nonblank. To clear the author, send `"author":{"data":null}` inside `relationships`.
 
 ### Query parameters
 
-With [`search`](queries-and-representation.md#typed-query-parameter-binding) and the
-[author include policy](queries-and-representation.md#include-related-resources)
-in place, inspect the collection GET. Restart and refresh `openapi.json` after
-each code change.
+Add [`search`](queries-and-representation.md#typed-query-parameter-binding) and the
+[author include policy](queries-and-representation.md#include-related-resources).
+Restart and refresh the spec. The collection GET now exposes these parameters.
 
 ```bash
-jq -c '.paths["/articles"].get.parameters[] |
-       select(.name == "page[size]" or .name == "fields[articles]" or .name == "include")' openapi.json
+jq -c '.paths["/articles"].get.parameters |
+       (map(.name), (.[] | select(.name == "page[size]").schema))' openapi.json
 ```
 
 ```text
-{"name":"page[size]","in":"query","schema":{"type":"integer","format":"int32","maximum":100,"minimum":1}}
-{"name":"fields[articles]","in":"query","style":"form","explode":false,"schema":{"type":"array","items":{"type":"string"}}}
-{"name":"include","in":"query","style":"form","explode":false,"schema":{"type":"array","items":{"type":"string"}}}
+["filter[status]","page[number]","page[size]","fields[articles]","fields[people]","include","sort"]
+{"type":"integer","format":"int32","maximum":100,"minimum":1}
 ```
 
 The page size ranges from 1 to 100, just as in `ArticleQuery`. Springdoc uses the `@BindParam` names
@@ -127,64 +210,6 @@ the runtime permits a visible relationship. Collection handlers that receive
 `JsonApiRequestContext` or a query DTO with `JsonApiQuery` also expose `sort`.
 These parameters use comma-separated values. Use `@Parameter` to document allowed values.
 A sparse fieldset can omit attributes that the full response schema marks as required.
-
-### Check what PATCH accepts
-
-Inspect the [article PATCH handler](resources-and-patch.md#declare-trusted-route-identity)
-before trying it in Swagger UI.
-
-```bash
-jq -c '.paths["/articles/{id}"].patch.requestBody.content' openapi.json
-```
-
-```text
-{"application/json":{"schema":{"$ref":"#/components/schemas/ArticlePatch"}}}
-```
-
-With the guide's raw `ResourceIdentifier` for `author`, Springdoc falls back to
-the Java request schema for both `ArticlePatch` and `ArticleCreateRequest`.
-MVC still expects `application/vnd.api+json`. The `application/json` example
-in Swagger UI won't work for those requests.
-
-For an author identified by a persistent person ID, try the
-[typed reference](resources-and-patch.md#typed-relationships) variant.
-Keep `Person.id` as a string and change the author component in `ArticlePatch`.
-In the service, replace `ResourceIdentifier` with `ById<Person, String>` in the
-`authorPatch` parameter and both switch cases. Look up the person by `identifier.id()`
-when the identifier is present.
-
-```java
-import com.kazforge.jsonapi.mapping.ResourceReference.ById;
-
-@JsonApiResource(type = "articles")
-public record ArticlePatch(
-    @JsonApiId String id,
-    @JsonApiAttribute PatchPresence<@NotBlank String> title,
-    @JsonApiRelationship PatchPresence<ById<Person, String>> author) {}
-```
-
-Restart and download the spec again. The PATCH schema now describes a JSON:API
-document. Check the required resource fields, the title constraints and the
-allowed types for the author's `data`.
-
-```bash
-jq -c '.paths["/articles/{id}"].patch.requestBody.content,
-       (.components.schemas["JsonApi.ArticlePatch.Patch.Group-DefaultResource"] |
-        .required, .properties.attributes,
-        .properties.relationships.properties.author.properties.data.type)' openapi.json
-```
-
-```text
-{"application/vnd.api+json":{"schema":{"$ref":"#/components/schemas/JsonApi.ArticlePatch.Patch.Group-DefaultDocument"}}}
-["id","type"]
-{"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","allOf":[{"pattern":"[^\\t-\\r ]"}],"minLength":1}}}
-["object","null"]
-```
-
-Only `id` and `type` are required on the resource. You can omit the title,
-but a supplied title must be a nonblank string. To clear the author, send
-`"author":{"data":null}` inside `relationships`. Use the same article ID in
-the path and body.
 
 ## Overrides {#customize-the-documentation}
 
